@@ -1,0 +1,2306 @@
+<!DOCTYPE html>
+<html lang="ko" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chess2000 — MCTS AI 체스 엔진</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chess.js (Complete Chess Rules Engine) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+  <!-- Google Fonts: Inter, Noto Sans KR, JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans KR"', 'Inter', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Noto Sans KR', 'Inter', sans-serif;
+      background-color: #0b0f19;
+      color: #f1f5f9;
+      overflow-x: hidden;
+    }
+    /* Custom Chessboard Square Colors */
+    .sq-light {
+      background-color: #e2e8f0;
+    }
+    .sq-dark {
+      background-color: #475569;
+    }
+    .sq-selected {
+      background-color: #f59e0b !important;
+    }
+    .sq-last-light {
+      background-color: #fde68a !important;
+    }
+    .sq-last-dark {
+      background-color: #d97706 !important;
+    }
+    .sq-check {
+      background: radial-gradient(circle, #ef4444 0%, #991b1b 85%) !important;
+    }
+    /* Strict 1:1 Square Chessboard & Uniform 8x8 Cells */
+    .chess-board-grid {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      grid-template-rows: repeat(8, minmax(0, 1fr));
+      aspect-ratio: 1 / 1;
+      width: 100%;
+    }
+    .sq-cell {
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      aspect-ratio: 1 / 1;
+      overflow: hidden;
+    }
+    /* Smooth piece hover & transition */
+    .chess-piece {
+      width: 80%;
+      height: 80%;
+      max-width: 80%;
+      max-height: 80%;
+      transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
+      filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.45));
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .sq-cell:hover .chess-piece {
+      transform: scale(1.06);
+    }
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-slate-950 text-slate-100 selection:bg-emerald-500 selection:text-white">
+
+  <!-- Top Navigation Header -->
+  <header class="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-900/90 backdrop-blur-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <!-- Brand -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-950/60 border border-emerald-400/30">
+          <svg class="w-6 h-6 text-white" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M19 22H5v-2h14v2M17.16 8.26A4.96 4.96 0 0 0 18 5.5C18 3 16 1 13.5 1c-1.45 0-2.74.63-3.63 1.62L7.5 2L6 4.5l1.5 1.5L6 9.5l3 2.5l-2 6h10l-1.5-5.5c1.5-.8 2.16-2.5 1.66-4.24Z"/>
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-lg sm:text-xl font-extrabold tracking-tight text-white">Chess2000</h1>
+            <span class="px-2 py-0.5 text-[11px] font-mono font-bold rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">MCTS v2.0</span>
+          </div>
+          <p class="text-xs text-slate-400 hidden sm:block">몬테카를로 트리 탐색 자가학습 체스 엔진 · <span class="font-mono text-slate-300">sunha12345/chess2000</span></p>
+        </div>
+      </div>
+
+      <!-- Mode Switcher & Stats -->
+      <div class="flex items-center gap-2 sm:gap-3">
+        <div class="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800/80 border border-slate-700/70 text-xs">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="text-slate-400">학습 포지션:</span>
+          <span id="headerKnowledgeCount" class="font-mono font-bold text-emerald-400">0</span>
+        </div>
+
+        <!-- Mode Toggle Buttons -->
+        <div class="flex p-1 rounded-xl bg-slate-800/90 border border-slate-700/80">
+          <button id="btnPlayerMode" onclick="switchToPlayerMode()" class="px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all bg-emerald-600 text-white shadow">
+            플레이어 대전
+          </button>
+          <button id="btnDevMode" onclick="requestDevMode()" class="px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all text-slate-300 hover:text-white flex items-center gap-1.5">
+            <svg id="devLockIcon" class="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+            <span>개발자 모드</span>
+          </button>
+        </div>
+
+        <!-- Sound Toggle -->
+        <button id="btnSoundToggle" onclick="toggleSound()" title="효과음 켜기/끄기" class="p-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-slate-300 transition">
+          <svg id="iconSoundOn" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          </svg>
+          <svg id="iconSoundOff" class="w-4 h-4 hidden text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Notification Banner -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Main Content Area -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+
+    <!-- ==================== VIEW 1: PLAYER MODE ==================== -->
+    <section id="playerView" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+      <!-- Left Column: Interactive Chessboard -->
+      <div class="lg:col-span-7 flex flex-col items-center">
+        <!-- Opponent Bar (MCTS AI) -->
+        <div class="w-full max-w-[540px] mb-3 px-4 py-3 rounded-2xl bg-slate-900/90 border border-slate-800 flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-emerald-400 font-mono font-bold">
+              AI
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-sm sm:text-base text-white">Chess2000 MCTS 엔진</span>
+                <span id="aiThinkingBadge" class="hidden px-2 py-0.5 text-[11px] font-semibold rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse">
+                  트리 탐색 중...
+                </span>
+              </div>
+              <div id="aiCapturedBar" class="flex items-center gap-1 min-h-[20px] text-xs text-slate-400 mt-0.5"></div>
+            </div>
+          </div>
+          <div class="text-right">
+            <span class="text-[11px] uppercase tracking-wider text-slate-400 block">예상 승률 (백 기준)</span>
+            <span id="evalScoreText" class="font-mono font-bold text-sm text-emerald-400">50.0%</span>
+          </div>
+        </div>
+
+        <!-- Evaluation Bar -->
+        <div class="w-full max-w-[540px] h-2 rounded-full bg-slate-800 overflow-hidden mb-3 border border-slate-700/60">
+          <div id="evalBarFill" class="h-full bg-gradient-to-r from-slate-100 to-emerald-400 transition-all duration-500" style="width: 50%;"></div>
+        </div>
+
+        <!-- Chessboard Frame -->
+        <div class="w-full max-w-[540px] p-2 sm:p-3 rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl shadow-black/70">
+          <div id="chessBoard" class="chess-board-grid grid grid-cols-8 grid-rows-8 w-full aspect-square rounded-xl overflow-hidden border border-slate-700"></div>
+        </div>
+
+        <!-- Player Bar -->
+        <div class="w-full max-w-[540px] mt-3 px-4 py-3 rounded-2xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center text-emerald-300 font-bold text-sm">
+              나
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-sm sm:text-base text-white">플레이어 (<span id="playerColorLabel">백 / White</span>)</span>
+                <span id="turnIndicatorBadge" class="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                  내 차례
+                </span>
+              </div>
+              <div id="playerCapturedBar" class="flex items-center gap-1 min-h-[20px] text-xs text-slate-400 mt-0.5"></div>
+            </div>
+          </div>
+
+          <!-- Quick Board Actions -->
+          <div class="flex items-center gap-2">
+            <button onclick="undoMove()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition" title="한 수 무르기">
+              무르기
+            </button>
+            <button onclick="flipSides()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition" title="진영 변경">
+              흑/백 전환
+            </button>
+            <button onclick="resetGame()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow transition">
+              새 게임
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Live MCTS Telemetry & Move History -->
+      <div class="lg:col-span-5 flex flex-col gap-5">
+
+        <!-- Game Status Banner -->
+        <div id="gameStatusCard" class="p-4 rounded-2xl bg-gradient-to-r from-slate-900 to-slate-800/90 border border-slate-700/80 flex items-center justify-between gap-2">
+          <div>
+            <span class="text-xs font-semibold text-emerald-400 uppercase tracking-wider">대국 상태</span>
+            <h2 id="gameStatusText" class="text-base sm:text-lg font-bold text-white mt-0.5">대국 진행 중 — 수를 두어 시작하세요</h2>
+          </div>
+          <div id="openingNameBadge" class="px-3 py-1 rounded-xl bg-slate-950/70 border border-slate-700 text-xs font-medium text-slate-300 text-right shrink-0">
+            표준 오프닝 북 활성
+          </div>
+        </div>
+
+        <!-- Live MCTS Search Tree Analysis -->
+        <div class="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 shadow-lg">
+          <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center gap-2">
+              <svg class="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <circle cx="18" cy="5" r="3"></circle>
+                <circle cx="6" cy="12" r="3"></circle>
+                <circle cx="18" cy="19" r="3"></circle>
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+              </svg>
+              <h3 class="font-bold text-base text-white">실시간 MCTS 트리 탐색 분석</h3>
+            </div>
+            <span id="mctsSimCountBadge" class="px-2.5 py-1 rounded-lg bg-slate-800 font-mono text-xs text-emerald-400 border border-slate-700">
+              0 시뮬레이션
+            </span>
+          </div>
+
+          <p class="text-xs text-slate-400 mb-3 leading-relaxed">
+            선택(UCB1) → 확장 → 롤아웃 시뮬레이션 → 역전파 4단계로 계산된 후보 수와 사전 학습 가중치입니다.
+          </p>
+
+          <!-- Candidate Moves Table -->
+          <div class="overflow-hidden rounded-xl border border-slate-800 bg-slate-950/60">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="border-b border-slate-800 text-slate-400 bg-slate-900/80">
+                  <th class="py-2.5 px-3 font-semibold">후보 수</th>
+                  <th class="py-2.5 px-3 font-semibold text-right">방문수 (N)</th>
+                  <th class="py-2.5 px-3 font-semibold text-right">승률 (W/N)</th>
+                  <th class="py-2.5 px-3 font-semibold text-right">UCB1 점수</th>
+                </tr>
+              </thead>
+              <tbody id="mctsCandidatesBody" class="divide-y divide-slate-800/70 font-mono">
+                <tr>
+                  <td colspan="4" class="py-6 text-center text-slate-500 font-sans">
+                    AI가 수를 계산하면 트리 탐색 통계가 표시됩니다.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Move History (PGN) -->
+        <div class="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 shadow-lg flex flex-col">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="font-bold text-base text-white">기보 기록 (Move History)</h3>
+            <button onclick="copyCurrentPGN()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700 transition">
+              PGN 복사
+            </button>
+          </div>
+          <div id="moveHistoryList" class="h-44 overflow-y-auto rounded-xl bg-slate-950/70 border border-slate-800 p-3 font-mono text-xs text-slate-300 space-y-1">
+            <div class="text-slate-500 text-center py-12 font-sans">아직 진행된 수가 없습니다.</div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: DEVELOPER MODE ==================== -->
+    <section id="devView" class="hidden space-y-6">
+
+      <!-- Developer Header Banner -->
+      <div class="p-5 sm:p-6 rounded-2xl bg-gradient-to-r from-slate-900 via-slate-900 to-emerald-950/40 border border-emerald-500/30 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">DEV MODE 인증됨</span>
+            <span class="text-xs font-mono text-slate-400">Repo: sunha12345/chess2000</span>
+          </div>
+          <h2 class="text-xl sm:text-2xl font-extrabold text-white mt-1.5">MCTS 학습 스튜디오 & GitHub Issue 동기화</h2>
+          <p class="text-xs sm:text-sm text-slate-300 mt-1">
+            1초 초고속 자가 대국 또는 관리자 기보 입력으로 정책/가치 트리를 강화하고 GitHub Issue에 저장합니다.
+          </p>
+        </div>
+
+        <!-- Aggregate Knowledge Metrics -->
+        <div class="grid grid-cols-3 gap-2 sm:gap-3 shrink-0">
+          <div class="px-3 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-center">
+            <span class="text-[11px] text-slate-400 block">학습 포지션</span>
+            <span id="devStatPositions" class="font-mono font-extrabold text-base sm:text-lg text-emerald-400">0</span>
+          </div>
+          <div class="px-3 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-center">
+            <span class="text-[11px] text-slate-400 block">누적 진행점수</span>
+            <span id="devStatVisits" class="font-mono font-extrabold text-base sm:text-lg text-amber-400">0</span>
+          </div>
+          <div class="px-3 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-center">
+            <span class="text-[11px] text-slate-400 block">학습된 대국 수</span>
+            <span id="devStatGames" class="font-mono font-extrabold text-base sm:text-lg text-sky-400">0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Developer Sub-Navigation Tabs -->
+      <div class="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+        <button onclick="switchDevTab('selfplay')" id="tabBtn-selfplay" class="dev-tab-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-600 text-white shadow transition">
+          1. 1초 초고속 자가 대국 학습
+        </button>
+        <button onclick="switchDevTab('manual')" id="tabBtn-manual" class="dev-tab-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-800 text-slate-300 hover:text-white transition">
+          2. 관리자 체스게임 입력 학습
+        </button>
+        <button onclick="switchDevTab('github')" id="tabBtn-github" class="dev-tab-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-800 text-slate-300 hover:text-white transition">
+          3. GitHub Issue 저장 / 불러오기
+        </button>
+        <button onclick="switchDevTab('params')" id="tabBtn-params" class="dev-tab-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-800 text-slate-300 hover:text-white transition">
+          4. MCTS 파라미터 & 지식 탐색기
+        </button>
+      </div>
+
+      <!-- TAB 1: 1-SECOND FAST SELF-PLAY TRAINING -->
+      <div id="devTab-selfplay" class="dev-tab-panel grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div class="lg:col-span-6 p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-5">
+          <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">⚡ 1초 자가 대국 고속 학습 (Self-Play)</h3>
+            <span class="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-400 font-mono text-xs font-bold">1,000ms Burst</span>
+          </div>
+          <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+            AI가 자기 자신과 초고속으로 대국을 진행하여 <strong>이긴 쪽의 모든 수에는 승리점수 +1점·진행점수 +1점</strong>을, <strong>진 쪽의 모든 수에는 진행점수 +1점</strong>만을 트리에 즉시 반영합니다.
+          </p>
+
+          <!-- Progress Bar -->
+          <div class="space-y-2">
+            <div class="flex justify-between text-xs font-mono">
+              <span id="selfPlayStatusLabel" class="text-slate-400">대기 중 (버튼을 눌러 1초 학습 시작)</span>
+              <span id="selfPlayPercent" class="text-emerald-400 font-bold">0%</span>
+            </div>
+            <div class="w-full h-3 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+              <div id="selfPlayProgressBar" class="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-100" style="width: 0%;"></div>
+            </div>
+          </div>
+
+          <!-- Action Buttons -->
+          <div class="flex flex-wrap gap-3 pt-2">
+            <button id="btnRunSelfPlay1s" onclick="runFastSelfPlay(1000)" class="flex-1 min-w-[180px] py-3.5 px-5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-sm shadow-lg shadow-emerald-950/60 transition flex items-center justify-center gap-2">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+              </svg>
+              <span>1초 자가 대국 실행</span>
+            </button>
+            <button id="btnRunSelfPlay3s" onclick="runFastSelfPlay(3000)" class="py-3.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-sm transition">
+              3초 연속 학습
+            </button>
+          </div>
+
+          <!-- Last Batch Result Summary -->
+          <div class="grid grid-cols-3 gap-3 pt-2">
+            <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
+              <span class="text-[11px] text-slate-400 block">방금 완료된 대국</span>
+              <span id="batchGamesCount" class="font-mono font-bold text-base text-white">0 판</span>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
+              <span class="text-[11px] text-slate-400 block">백 / 흑 / 무승부</span>
+              <span id="batchWDL" class="font-mono font-bold text-xs sm:text-sm text-emerald-400">0 / 0 / 0</span>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
+              <span class="text-[11px] text-slate-400 block">소요 시간</span>
+              <span id="batchElapsed" class="font-mono font-bold text-base text-amber-400">0.00s</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Self-Play Log Feed -->
+        <div class="lg:col-span-6 p-6 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col">
+          <h3 class="text-base font-bold text-white mb-3">실시간 자가 대국 학습 로그</h3>
+          <div id="selfPlayLogBox" class="flex-1 h-72 overflow-y-auto rounded-xl bg-slate-950 border border-slate-800 p-3.5 font-mono text-xs text-slate-300 space-y-1.5">
+            <div class="text-slate-500">초기 기본 학습 데이터(21개 마스터 오프닝 및 전술 라인)가 로드되어 있습니다.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: ADMIN MANUAL GAME INPUT TRAINING -->
+      <div id="devTab-manual" class="dev-tab-panel hidden grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Left: Interactive Training Board -->
+        <div class="lg:col-span-6 p-5 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col items-center">
+          <div class="w-full flex items-center justify-between mb-3">
+            <div>
+              <h3 class="font-bold text-base text-white">관리자 수동 기보 입력 보드</h3>
+              <p class="text-xs text-slate-400">백과 흑의 수를 직접 번갈아 두어 기보를 생성하세요.</p>
+            </div>
+            <div class="flex gap-1.5">
+              <button onclick="adminBoardUndo()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold border border-slate-700">무르기</button>
+              <button onclick="adminBoardReset()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold border border-slate-700">초기화</button>
+            </div>
+          </div>
+
+          <div class="w-full max-w-[380px] p-2 rounded-xl bg-slate-950 border border-slate-800">
+            <div id="adminChessBoard" class="chess-board-grid grid grid-cols-8 grid-rows-8 w-full aspect-square rounded-lg overflow-hidden"></div>
+          </div>
+
+          <div class="w-full max-w-[380px] mt-3 p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-slate-300 min-h-[48px] max-h-24 overflow-y-auto" id="adminBoardMovesText">
+            입력된 수: (없음)
+          </div>
+
+          <!-- Train Buttons for Interactive Board -->
+          <div class="w-full max-w-[380px] grid grid-cols-3 gap-2 mt-3">
+            <button onclick="trainFromAdminBoard('w')" class="py-2.5 px-2 rounded-xl bg-slate-100 hover:bg-white text-slate-900 font-extrabold text-xs shadow transition">
+              백(White) 승리 학습
+            </button>
+            <button onclick="trainFromAdminBoard('d')" class="py-2.5 px-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs transition">
+              무승부(Draw) 학습
+            </button>
+            <button onclick="trainFromAdminBoard('b')" class="py-2.5 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow transition">
+              흑(Black) 승리 학습
+            </button>
+          </div>
+        </div>
+
+        <!-- Right: PGN / Text Move Sequence Batch Input -->
+        <div class="lg:col-span-6 p-6 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col justify-between space-y-4">
+          <div class="space-y-4">
+            <div>
+              <h3 class="font-bold text-base text-white">PGN / 텍스트 기보 일괄 주입</h3>
+              <p class="text-xs text-slate-400 mt-1">
+                표준 체스 기보(SAN/PGN)를 입력하면 이긴 쪽의 모든 수에 승리점수 1점·진행점수 1점을, 진 쪽에는 진행점수 1점만을 트리에 학습시킵니다.
+              </p>
+            </div>
+
+            <!-- Sample Master Games Presets -->
+            <div>
+              <span class="text-xs font-semibold text-slate-400 block mb-2">명국 샘플 빠르게 불러오기:</span>
+              <div class="flex flex-wrap gap-2">
+                <button onclick="loadSamplePGN('opera')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-emerald-300 font-medium transition">
+                  모피 오페라 게임 (백 승)
+                </button>
+                <button onclick="loadSamplePGN('sicilian')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-sky-300 font-medium transition">
+                  시실리안 나지도프 정석 (흑 승)
+                </button>
+                <button onclick="loadSamplePGN('queensgambit')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-amber-300 font-medium transition">
+                  퀸즈 갬빗 거절 정석 (백 승)
+                </button>
+              </div>
+            </div>
+
+            <!-- PGN Textarea -->
+            <div>
+              <label class="text-xs font-semibold text-slate-300 block mb-1.5">기보 입력 (예: 1. e4 e5 2. Nf3 Nc6 3. Bb5 a6)</label>
+              <textarea id="pgnInputArea" rows="6" placeholder="1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ ..." class="w-full rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 focus:outline-none p-3.5 font-mono text-xs text-slate-100 leading-relaxed"></textarea>
+            </div>
+
+            <!-- Winner & Weight Selection -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="text-xs font-semibold text-slate-300 block mb-1.5">대국 결과 (승자 지정)</label>
+                <select id="pgnWinnerSelect" class="w-full rounded-xl bg-slate-950 border border-slate-700 p-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none">
+                  <option value="w">백 승리 (1-0)</option>
+                  <option value="b">흑 승리 (0-1)</option>
+                  <option value="d">무승부 (1/2-1/2)</option>
+                </select>
+              </div>
+              <div>
+                <label class="text-xs font-semibold text-slate-300 block mb-1.5">학습 반복 횟수</label>
+                <select id="pgnWeightSelect" class="w-full rounded-xl bg-slate-950 border border-slate-700 p-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none">
+                  <option value="1" selected>1회 학습 (이긴 쪽: 승리 +1 / 진행 +1, 진 쪽: 진행 +1)</option>
+                  <option value="10">10회 반복 학습 (승리 +10 / 진행 +10)</option>
+                  <option value="30">30회 반복 학습 (승리 +30 / 진행 +30)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <button onclick="trainFromPGNText()" class="w-full py-3.5 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm shadow-lg transition">
+            입력한 기보 MCTS 엔진에 학습시키기
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB 3: GITHUB ISSUE STORAGE (sunha12345/chess2000) -->
+      <div id="devTab-github" class="dev-tab-panel hidden grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Left: Save to GitHub Issue -->
+        <div class="lg:col-span-6 p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-5">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <svg class="w-6 h-6 text-white" fill="currentColor" viewBox="0 0 24 24">
+                <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+              </svg>
+              <div>
+                <h3 class="font-bold text-base text-white">GitHub Issue로 학습 데이터 저장</h3>
+                <a href="https://github.com/sunha12345/chess2000/issues" target="_blank" rel="noopener noreferrer" class="text-xs font-mono text-emerald-400 hover:underline">
+                  github.com/sunha12345/chess2000/issues ↗
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-emerald-400">방법 A. 토큰 없이 즉시 GitHub Issue 생성 (추천)</span>
+            </div>
+            <p class="text-xs text-slate-400 leading-relaxed">
+              GitHub 로그인만 되어 있으면 별도 API 토큰 설정 없이 학습된 MCTS 가중치 데이터가 자동 입력된 새 Issue 창이 열립니다. 열린 페이지에서 <strong>Submit new issue</strong>만 누르면 저장됩니다!
+            </p>
+            <button onclick="openGitHubIssueWebIntent()" class="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm shadow transition flex items-center justify-center gap-2">
+              <span>GitHub Issue 새 글 작성 페이지로 보내기</span>
+              <span>↗</span>
+            </button>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-3">
+            <span class="text-xs font-bold text-sky-400 block">방법 B. GitHub API로 원클릭 자동 등록 (PAT 토큰 사용)</span>
+            <p class="text-xs text-slate-400">
+              GitHub Personal Access Token(`repo` 또는 `public_repo` 권한)을 입력하면 페이지 이동 없이 즉시 Issue가 등록됩니다.
+            </p>
+            <div class="flex gap-2">
+              <input type="password" id="githubPatInput" placeholder="ghp_xxxxxxxxxxxxxxxxxxxx" class="flex-1 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs font-mono text-white focus:border-sky-500 focus:outline-none" />
+              <button onclick="saveViaGitHubAPI()" id="btnSaveGithubApi" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shrink-0 transition">
+                API 즉시 저장
+              </button>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between pt-1">
+            <span class="text-xs text-slate-400">수동 백업용 JSON 데이터 복사:</span>
+            <button onclick="copyKnowledgeJSON()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition">
+              학습 데이터 JSON 복사
+            </button>
+          </div>
+        </div>
+
+        <!-- Right: Load from GitHub Issues -->
+        <div class="lg:col-span-6 p-6 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col justify-between space-y-4">
+          <div class="space-y-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="font-bold text-base text-white">GitHub Issue에서 학습 데이터 불러오기</h3>
+                <p class="text-xs text-slate-400 mt-0.5">
+                  <span class="font-mono text-slate-300">sunha12345/chess2000</span> 저장소의 Issue 목록을 조회하여 MCTS 지식을 병합합니다.
+                </p>
+              </div>
+              <button onclick="fetchFromGitHubIssues()" id="btnFetchGithub" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs shadow transition shrink-0">
+                Issue 조회 & 병합
+              </button>
+            </div>
+
+            <!-- Fetched Issues List -->
+            <div id="githubIssuesList" class="h-64 overflow-y-auto rounded-xl bg-slate-950 border border-slate-800 p-3.5 space-y-2.5 text-xs">
+              <div class="text-slate-500 text-center py-20">
+                상단의 <strong>[Issue 조회 & 병합]</strong> 버튼을 누르면 <span class="font-mono">sunha12345/chess2000</span>의 저장된 Issue를 자동으로 불러옵니다.
+              </div>
+            </div>
+          </div>
+
+          <!-- Manual JSON Import Fallback -->
+          <div class="pt-2 border-t border-slate-800">
+            <label class="text-xs font-semibold text-slate-400 block mb-1.5">또는 Issue 본문 JSON 직접 붙여넣어 병합:</label>
+            <div class="flex gap-2">
+              <input type="text" id="manualJsonImportInput" placeholder='{"version":"2.0","knowledge":{...}}' class="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-mono text-slate-200 focus:border-emerald-500 focus:outline-none" />
+              <button onclick="importManualJSON()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-emerald-400 shrink-0 transition">
+                데이터 병합
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: MCTS HYPERPARAMETERS & KNOWLEDGE INSPECTOR -->
+      <div id="devTab-params" class="dev-tab-panel hidden grid-cols-1 lg:grid-cols-12 gap-6">
+        <div class="lg:col-span-5 p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-5">
+          <h3 class="font-bold text-base text-white">MCTS 엔진 하이퍼파라미터 설정</h3>
+
+          <div class="space-y-4">
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-300 font-semibold">수당 탐색 시간 (Thinking Time)</span>
+                <span id="paramTimeVal" class="font-mono text-emerald-400 font-bold">450 ms</span>
+              </div>
+              <input type="range" id="paramTimeRange" min="100" max="2000" step="50" value="450" oninput="updateMctsParams()" class="w-full accent-emerald-500" />
+              <p class="text-[11px] text-slate-500 mt-1">시간이 길수록 더 많은 시뮬레이션 트리를 탐색합니다.</p>
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-300 font-semibold">탐험 상수 C (UCB1 Exploration)</span>
+                <span id="paramCVal" class="font-mono text-emerald-400 font-bold">1.41</span>
+              </div>
+              <input type="range" id="paramCRange" min="0.2" max="3.0" step="0.05" value="1.41" oninput="updateMctsParams()" class="w-full accent-emerald-500" />
+              <p class="text-[11px] text-slate-500 mt-1">높을수록 새로운 수를 탐험하고, 낮을수록 승률이 검증된 수를 선호합니다.</p>
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-300 font-semibold">롤아웃 시뮬레이션 깊이 (Plies)</span>
+                <span id="paramDepthVal" class="font-mono text-emerald-400 font-bold">14 수</span>
+              </div>
+              <input type="range" id="paramDepthRange" min="4" max="30" step="2" value="14" oninput="updateMctsParams()" class="w-full accent-emerald-500" />
+            </div>
+          </div>
+
+          <div class="pt-3 border-t border-slate-800 flex justify-between items-center">
+            <span class="text-xs text-slate-400">기본 마스터 오프닝 데이터로 복원</span>
+            <button onclick="resetToDefaultKnowledge()" class="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-bold transition">
+              초기 데이터 리셋
+            </button>
+          </div>
+        </div>
+
+        <div class="lg:col-span-7 p-6 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="font-bold text-base text-white">상위 학습 포지션 인스펙터 (Top Learned States)</h3>
+            <button onclick="renderKnowledgeInspector()" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700">새로고침</button>
+          </div>
+          <div id="knowledgeInspectorList" class="h-72 overflow-y-auto rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2 font-mono text-xs"></div>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- ==================== PASSWORD MODAL FOR DEVELOPER MODE ==================== -->
+  <div id="passwordModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div class="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+          </div>
+          <h3 class="text-lg font-extrabold text-white">개발자 모드 인증</h3>
+        </div>
+        <button onclick="closePasswordModal()" class="text-slate-400 hover:text-white p-1">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <p class="text-xs sm:text-sm text-slate-300">
+        자가 대국 학습, 기보 입력 및 GitHub Issue 저장 기능에 접근하려면 개발자 비밀번호를 입력하세요.
+      </p>
+
+      <form onsubmit="submitDevPassword(event)" class="space-y-3">
+        <div>
+          <input type="password" id="devPasswordInput" placeholder="비밀번호 입력" autocomplete="off" class="w-full rounded-xl bg-slate-950 border border-slate-700 focus:border-amber-500 focus:outline-none px-4 py-3 text-sm text-white font-mono" />
+          <p id="devPasswordError" class="hidden text-xs text-rose-400 mt-1.5 font-medium">
+            비밀번호가 올바르지 않습니다. 다시 확인해주세요.
+          </p>
+        </div>
+        <div class="flex gap-2 pt-1">
+          <button type="button" onclick="closePasswordModal()" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-semibold text-slate-300 transition">
+            취소
+          </button>
+          <button type="submit" class="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs sm:text-sm font-extrabold shadow transition">
+            잠금 해제
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== PAWN PROMOTION MODAL ==================== -->
+  <div id="promotionModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div class="w-full max-w-xs rounded-2xl bg-slate-900 border border-slate-700 p-5 shadow-2xl text-center space-y-4">
+      <h3 class="text-base font-extrabold text-white">폰 승급 (Promotion) 선택</h3>
+      <div id="promotionChoices" class="grid grid-cols-4 gap-2"></div>
+    </div>
+  </div>
+
+  <!-- ==================== JAVASCRIPT: CHESS + MCTS ENGINE + GITHUB SYNC ==================== -->
+  <script>
+    // =========================================================================
+    // 1. GLOBAL CONFIGURATION & STATE
+    // =========================================================================
+    const DEV_PASSWORD = 'chess123';
+    const GITHUB_OWNER = 'sunha12345';
+    const GITHUB_REPO = 'chess2000';
+
+    let isDevAuthenticated = false;
+    let soundEnabled = true;
+
+    // Player Mode Game State
+    const game = new Chess();
+    let playerColor = 'w'; // 'w' or 'b'
+    let selectedSquare = null;
+    let legalTargets = [];
+    let lastMove = null;
+    let pendingPromotionMove = null;
+    let isAiThinking = false;
+
+    // Admin Manual Training Board State
+    const adminGame = new Chess();
+    let adminSelectedSquare = null;
+    let adminLegalTargets = [];
+
+    // MCTS Hyperparameters
+    const mctsConfig = {
+      thinkingTimeMs: 450,
+      explorationC: 1.41,
+      rolloutDepth: 14,
+    };
+
+    // Persistent In-Memory MCTS Knowledge Base
+    // Structure: { [normalizedFen]: { visits: Number, wins: Number, moves: { [san]: { n: Number, w: Number } } } }
+    let mctsKnowledge = {};
+    let totalTrainedGames = 0;
+
+    // =========================================================================
+    // 2. CRISP SVG CHESS PIECE ASSETS
+    // =========================================================================
+    const PIECE_SVGS = {
+      wP: `<svg viewBox="0 0 45 45" class="w-4/5 h-4/5 chess-piece"><path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="#fff" stroke="#0f172a" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+      wR: `<svg viewBox="0 0 45 45" class="w-4/5 h-4/5 chess-piece"><g fill="#fff" stroke="#0f172a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5"/><path d="M34 14l-3 3H14l-3-3"/><path d="M31 17v12.5H14V17"/><path d="M31 29.5l1.5 2.5h-20l1.5-2.5"/><path d="M11 14h23" fill="none" stroke-linejoin="miter"/></g></svg>`,
+      wN: `<svg viewBox="0 0 45 45" class="w-4/5 h-4/5 chess-piece"><g fill="none" stroke="#0f172a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M 22,10 C 32.5,11 38.5,18 38,39 L 15,39 C 15,30 25,32.5 23,18" fill="#fff"/><path d="M 24,18 C 24.38,20.91 18.45,25.37 16,27 C 13,29 13.18,31.34 11,31 C 9.958,30.06 12.41,27.96 11,28 C 10,28 11.19,29.23 10,30 C 9,30 5.997,31 6,26 C 6,24 12,14 12,14 C 12,14 13.89,12.1 14,10.5 C 13.27,9.506 13.5,8.5 13.5,7.5 C 14.5,6.5 16.5,10 16.5,10 L 18.5,10 C 18.5,10 19.28,8.008 21,7 C 22,7 22,10 22,10" fill="#fff"/><circle cx="14.5" cy="15.5" r="1.2" fill="#0f172a"/></g></svg>`,
+      wB: `<svg viewBox="0 0 45 45" class="w-4/5 h-4/5 chess-piece"><g fill="none" stroke="#0f172a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><g fill="#fff" stroke-linecap="butt"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><circle cx="22.5" cy="8" r="2.5"/></g><path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" stroke-linejoin="miter"/></g></svg>`,
+      wQ: `<svg viewBox="0 0 45 45" class="w-4/5 h-4/5 chess-piece"><g fill="#fff" stroke="#0f172a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0zM24.5 7.5a2 2 0 1 1-4 0 2 2 0 1 1 4 0zM41 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0zM16 8.5a2 2 0 1 1-4 0 2 2 0 1 1 4 0zM33 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0z"/><path d="M9 26c8.5-1.5 21-1.5 27 0l2-12-7 11V11l-5.5 13.5-3-15-3 15-5.5-14V25L7 14l2 12z" stroke-linecap="butt"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z" stroke-linecap="butt"/><path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none"/></g></svg>`,
+      wK: `<svg viewBox="0 0 45 45" class="w-4/5 h-4/5 chess-piece"><g fill="none" stroke="#0f172a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6M20 8h5" stroke-linejoin="miter"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" fill="#fff" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z" fill="#fff"/><path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0"/></g></svg>`,
+      bP: `<svg viewBox="0 0 45 45" class="w-4/5 h-4/5 chess-piece"><path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="#1e293b" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+      bR: `<svg viewBox="0 0 45 45" class="w-4/5 h-4/5 chess-piece"><g fill="#1e293b" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12.5 32l1.5-2.5h17l1.5 2.5h-20zM12 36v-4h21v4H12z" stroke-linecap="butt"/><path d="M14 29.5v-13h17v13H14z" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M14 16.5L11 14h23l-3 2.5H14zM11 14V9h4v2h5V9h5v2h5V9h4v5H11z" stroke-linecap="butt"/><path d="M12 35.5h21M13 31.5h19M14 29.5h17M14 16.5h17M11 14h23" fill="none" stroke-width="1.3"/></g></svg>`,
+      bN: `<svg viewBox="0 0 45 45" class="w-4/5 h-4/5 chess-piece"><g fill="none" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M 22,10 C 32.5,11 38.5,18 38,39 L 15,39 C 15,30 25,32.5 23,18" fill="#1e293b"/><path d="M 24,18 C 24.38,20.91 18.45,25.37 16,27 C 13,29 13.18,31.34 11,31 C 9.958,30.06 12.41,27.96 11,28 C 10,28 11.19,29.23 10,30 C 9,30 5.997,31 6,26 C 6,24 12,14 12,14 C 12,14 13.89,12.1 14,10.5 C 13.27,9.506 13.5,8.5 13.5,7.5 C 14.5,6.5 16.5,10 16.5,10 L 18.5,10 C 18.5,10 19.28,8.008 21,7 C 22,7 22,10 22,10" fill="#1e293b"/><circle cx="14.5" cy="15.5" r="1.2" fill="#f8fafc"/></g></svg>`,
+      bB: `<svg viewBox="0 0 45 45" class="w-4/5 h-4/5 chess-piece"><g fill="none" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g fill="#1e293b" stroke-linecap="butt"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><circle cx="22.5" cy="8" r="2.5"/></g><path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" stroke-linejoin="miter"/></g></svg>`,
+      bQ: `<svg viewBox="0 0 45 45" class="w-4/5 h-4/5 chess-piece"><g fill="#1e293b" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g stroke="none"><circle cx="6" cy="12" r="2.5" fill="#f8fafc"/><circle cx="14" cy="9" r="2.5" fill="#f8fafc"/><circle cx="22.5" cy="8" r="2.5" fill="#f8fafc"/><circle cx="31" cy="9" r="2.5" fill="#f8fafc"/><circle cx="39" cy="12" r="2.5" fill="#f8fafc"/></g><path d="M9 26c8.5-1.5 21-1.5 27 0l2.5-12.5L31 25l-.3-14.1-5.2 13.6-3-14.5-3 14.5-5.2-13.6L14 25 6.5 13.5 9 26z" stroke-linecap="butt"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z" stroke-linecap="butt"/><path d="M11 38.5a35 35 1 0 0 23 0" fill="none" stroke-linecap="butt"/><path d="M11 29a35 35 1 0 1 23 0M12.5 31.5h20M11.5 34.5a35 35 1 0 0 22 0" fill="none"/></g></svg>`,
+      bK: `<svg viewBox="0 0 45 45" class="w-4/5 h-4/5 chess-piece"><g fill="none" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6" stroke-linejoin="miter"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" fill="#1e293b" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z" fill="#1e293b"/><path d="M20 8h5" stroke-linejoin="miter"/><path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0"/></g></svg>`,
+    };
+
+    // =========================================================================
+    // 3. WEB AUDIO API SOUND EFFECTS (NO EXTERNAL AUDIO URLS)
+    // =========================================================================
+    let audioCtx = null;
+    function playSound(type) {
+      if (!soundEnabled) return;
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        const now = audioCtx.currentTime;
+        if (type === 'move') {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(220, now);
+          osc.frequency.exponentialRampToValueAtTime(110, now + 0.08);
+          gain.gain.setValueAtTime(0.18, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+          osc.start(now);
+          osc.stop(now + 0.08);
+        } else if (type === 'capture') {
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(170, now);
+          osc.frequency.exponentialRampToValueAtTime(65, now + 0.14);
+          gain.gain.setValueAtTime(0.24, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+          osc.start(now);
+          osc.stop(now + 0.14);
+        } else if (type === 'check') {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(520, now);
+          osc.frequency.setValueAtTime(660, now + 0.09);
+          gain.gain.setValueAtTime(0.22, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+          osc.start(now);
+          osc.stop(now + 0.22);
+        } else if (type === 'train') {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(440, now);
+          osc.frequency.exponentialRampToValueAtTime(880, now + 0.18);
+          gain.gain.setValueAtTime(0.15, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+          osc.start(now);
+          osc.stop(now + 0.18);
+        }
+      } catch (e) {
+        // Ignore audio context restriction errors
+      }
+    }
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      document.getElementById('iconSoundOn').classList.toggle('hidden', !soundEnabled);
+      document.getElementById('iconSoundOff').classList.toggle('hidden', soundEnabled);
+      showToast(soundEnabled ? '효과음이 켜졌습니다.' : '효과음이 음소거되었습니다.', 'info');
+    }
+
+    // =========================================================================
+    // 4. PRE-LOADED MASTER OPENING & TACTICAL KNOWLEDGE BASE (기본 학습 데이터)
+    // =========================================================================
+    const PRELOADED_OPENING_LINES = [
+      // Ruy Lopez (Spanish Game)
+      { name: '루이 로페즈 (Ruy Lopez)', winner: 'w', weight: 65, moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O', 'Be7', 'Re1', 'b5', 'Bb3', 'd6', 'c3', 'O-O'] },
+      { name: '루이 로페즈 베를린 디펜스', winner: 'd', weight: 45, moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'Nf6', 'O-O', 'Nxe4', 'd4', 'Nd6', 'Bxc6', 'dxc6', 'dxe5', 'Nf5', 'Qxd8+', 'Kxd8'] },
+      // Italian Game
+      { name: '이탈리안 게임 (Giuoco Piano)', winner: 'w', weight: 60, moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Bc5', 'c3', 'Nf6', 'd3', 'd6', 'O-O', 'O-O', 'Bb3', 'a6'] },
+      { name: '이탈리안 투 나이츠 디펜스', winner: 'w', weight: 50, moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'd5', 'exd5', 'Na5', 'Bb5+', 'c6', 'dxc6', 'bxc6', 'Be2'] },
+      // Sicilian Defense
+      { name: '시실리안 나지도프 (Najdorf)', winner: 'b', weight: 62, moves: ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'a6', 'Be3', 'e5', 'Nb3', 'Be6', 'f3', 'Be7'] },
+      { name: '시실리안 드래곤 (Dragon)', winner: 'b', weight: 48, moves: ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'g6', 'Be3', 'Bg7', 'f3', 'O-O', 'Qd2', 'Nc6'] },
+      { name: '시실리안 클로즈드', winner: 'w', weight: 40, moves: ['e4', 'c5', 'Nc3', 'Nc6', 'g3', 'g6', 'Bg2', 'Bg7', 'd3', 'd6', 'Be3', 'e5', 'Qd2'] },
+      // French Defense
+      { name: '프렌치 디펜스 위나워', winner: 'b', weight: 46, moves: ['e4', 'e6', 'd4', 'd5', 'Nc3', 'Bb4', 'e5', 'c5', 'a3', 'Bxc3+', 'bxc3', 'Ne7', 'Qg4', 'Qc7'] },
+      { name: '프렌치 어드밴스 바리에이션', winner: 'w', weight: 44, moves: ['e4', 'e6', 'd4', 'd5', 'e5', 'c5', 'c3', 'Nc6', 'Nf3', 'Qb6', 'a3', 'c4', 'Nbd2'] },
+      // Caro-Kann Defense
+      { name: '카로-칸 디펜스 클래시컬', winner: 'd', weight: 50, moves: ['e4', 'c6', 'd4', 'd5', 'Nc3', 'dxe4', 'Nxe4', 'Bf5', 'Ng3', 'Bg6', 'h4', 'h6', 'Nf3', 'Nd7'] },
+      // Queen's Gambit
+      { name: '퀸즈 갬빗 거절 (QGD)', winner: 'w', weight: 68, moves: ['d4', 'd5', 'c4', 'e6', 'Nc3', 'Nf6', 'cxd5', 'exd5', 'Bg5', 'Be7', 'e3', 'O-O', 'Bd3', 'Nbd7', 'Qc2'] },
+      { name: '퀸즈 갬빗 수락 (QGA)', winner: 'w', weight: 45, moves: ['d4', 'd5', 'c4', 'dxc4', 'Nf3', 'Nf6', 'e3', 'e6', 'Bxc4', 'c5', 'O-O', 'a6', 'Qe2'] },
+      { name: '슬라브 디펜스 (Slav)', winner: 'd', weight: 48, moves: ['d4', 'd5', 'c4', 'c6', 'Nf3', 'Nf6', 'Nc3', 'dxc4', 'a4', 'Bf5', 'e3', 'e6', 'Bxc4', 'Bb4'] },
+      // King's Indian & Nimzo-Indian
+      { name: '킹즈 인디언 디펜스 (KID)', winner: 'b', weight: 54, moves: ['d4', 'Nf6', 'c4', 'g6', 'Nc3', 'Bg7', 'e4', 'd6', 'Nf3', 'O-O', 'Be2', 'e5', 'O-O', 'Nc6', 'd5', 'Ne7'] },
+      { name: '님조-인디언 디펜스', winner: 'b', weight: 52, moves: ['d4', 'Nf6', 'c4', 'e6', 'Nc3', 'Bb4', 'e3', 'O-O', 'Bd3', 'd5', 'Nf3', 'c5', 'O-O', 'Nc6'] },
+      // London System & English Opening
+      { name: '런던 시스템 (London System)', winner: 'w', weight: 55, moves: ['d4', 'd5', 'Nf3', 'Nf6', 'Bf4', 'c5', 'e3', 'Nc6', 'c3', 'e6', 'Nbd2', 'Bd6', 'Bg3', 'O-O'] },
+      { name: '잉글리시 오프닝 (English)', winner: 'w', weight: 50, moves: ['c4', 'e5', 'Nc3', 'Nf6', 'Nf3', 'Nc6', 'g3', 'd5', 'cxd5', 'Nxd5', 'Bg2', 'Nb6', 'O-O', 'Be7'] },
+      // Anti-Scholar's Mate & Beginner Trap Defenses
+      { name: '스콜라스 메이트 방어 정석', winner: 'b', weight: 70, moves: ['e4', 'e5', 'Qh5', 'Nc6', 'Bc4', 'g6', 'Qf3', 'Nf6', 'Ne2', 'Bg7', 'd3', 'O-O'] },
+      { name: '레티 오프닝 (Reti Opening)', winner: 'w', weight: 42, moves: ['Nf3', 'd5', 'c4', 'd4', 'b4', 'f6', 'e3', 'e5', 'c5', 'a5', 'Qa4+'] },
+      // Famous Master Miniatures
+      { name: '모피 오페라 하우스 명국', winner: 'w', weight: 60, moves: ['e4', 'e5', 'Nf3', 'd6', 'd4', 'Bg4', 'dxe5', 'Bxf3', 'Qxf3', 'dxe5', 'Bc4', 'Nf6', 'Qb3', 'Qe7', 'Nc3', 'c6', 'Bg5', 'b5', 'Nxb5', 'cxb5', 'Bxb5+', 'Nbd7', 'O-O-O', 'Rd8', 'Rxd7', 'Rxd7', 'Rd1', 'Qe6', 'Bxd7+', 'Nxd7', 'Qb8+', 'Nxb8', 'Rd8#'] },
+      { name: '레갈 트랩 (Legal Trap)', winner: 'w', weight: 55, moves: ['e4', 'e5', 'Nf3', 'd6', 'Bc4', 'Bg4', 'Nc3', 'g6', 'Nxe5', 'Bxd1', 'Bxf7+', 'Ke7', 'Nd5#'] },
+    ];
+
+    function normalizeFen(fen) {
+      // Keep piece placement, active color, castling availability, and en-passant square
+      return fen.split(' ').slice(0, 4).join(' ');
+    }
+
+    function recordSequenceToKnowledge(movesSan, winner, weight = 1) {
+      const tempChess = new Chess();
+      let appliedMoves = 0;
+
+      for (let i = 0; i < movesSan.length; i++) {
+        const fenKey = normalizeFen(tempChess.fen());
+        const turnColor = tempChess.turn(); // 'w' or 'b'
+        const moveObj = tempChess.move(movesSan[i], { sloppy: true });
+        if (!moveObj) break;
+
+        appliedMoves++;
+        const san = moveObj.san;
+
+        // 학습 점수 부여 규칙:
+        // - 이긴 쪽: 모든 수에 승리점수 1점, 진행점수 1점
+        // - 진 쪽(또는 무승부): 모든 수에 승리점수 0점, 진행점수 1점만 부여
+        const isWinnerSide = (winner === 'w' && turnColor === 'w') || (winner === 'b' && turnColor === 'b');
+        const winPoint = isWinnerSide ? 1 : 0;
+        const progressPoint = 1;
+
+        if (!mctsKnowledge[fenKey]) {
+          mctsKnowledge[fenKey] = { visits: 0, wins: 0, moves: {} };
+        }
+        const entry = mctsKnowledge[fenKey];
+        entry.visits += progressPoint * weight;
+        entry.wins += winPoint * weight;
+
+        if (!entry.moves[san]) {
+          entry.moves[san] = { n: 0, w: 0 };
+        }
+        entry.moves[san].n += progressPoint * weight;
+        entry.moves[san].w += winPoint * weight;
+      }
+
+      if (appliedMoves > 0) {
+        totalTrainedGames += 1;
+      }
+      return appliedMoves;
+    }
+
+    function initializeDefaultKnowledge(silent = true) {
+      mctsKnowledge = {};
+      totalTrainedGames = 0;
+      for (const line of PRELOADED_OPENING_LINES) {
+        recordSequenceToKnowledge(line.moves, line.winner, line.weight);
+      }
+      updateKnowledgeCounters();
+      if (!silent) {
+        showToast('기본 마스터 오프닝 학습 데이터(21개 라인)로 초기화되었습니다.', 'info');
+      }
+    }
+
+    function updateKnowledgeCounters() {
+      const positionsCount = Object.keys(mctsKnowledge).length;
+      let totalProgressPoints = 0;
+      for (const key in mctsKnowledge) {
+        totalProgressPoints += mctsKnowledge[key].visits;
+      }
+      const headerEl = document.getElementById('headerKnowledgeCount');
+      const posEl = document.getElementById('devStatPositions');
+      const visEl = document.getElementById('devStatVisits');
+      const gamEl = document.getElementById('devStatGames');
+
+      if (headerEl) headerEl.textContent = positionsCount.toLocaleString();
+      if (posEl) posEl.textContent = positionsCount.toLocaleString();
+      if (visEl) visEl.textContent = Math.round(totalProgressPoints).toLocaleString();
+      if (gamEl) gamEl.textContent = totalTrainedGames.toLocaleString();
+    }
+
+    function detectCurrentOpeningName() {
+      const history = game.history();
+      if (history.length === 0) return '표준 오프닝 북 활성';
+      let bestMatch = '표준 미들게임 탐색';
+      let bestLen = 0;
+      for (const line of PRELOADED_OPENING_LINES) {
+        let matchLen = 0;
+        for (let i = 0; i < Math.min(history.length, line.moves.length); i++) {
+          if (history[i] === line.moves[i]) matchLen++;
+          else break;
+        }
+        if (matchLen >= 2 && matchLen > bestLen) {
+          bestLen = matchLen;
+          bestMatch = line.name;
+        }
+      }
+      return bestMatch;
+    }
+
+    // =========================================================================
+    // 5. CORE MONTE CARLO TREE SEARCH (MCTS) ENGINE
+    // =========================================================================
+    const PIECE_VALUES = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
+
+    const PST_PAWN = [
+       0,  0,  0,  0,  0,  0,  0,  0,
+      50, 50, 50, 50, 50, 50, 50, 50,
+      10, 10, 20, 30, 30, 20, 10, 10,
+       5,  5, 10, 25, 25, 10,  5,  5,
+       0,  0,  0, 20, 20,  0,  0,  0,
+       5, -5,-10,  0,  0,-10, -5,  5,
+       5, 10, 10,-20,-20, 10, 10,  5,
+       0,  0,  0,  0,  0,  0,  0,  0
+    ];
+
+    const PST_KNIGHT = [
+      -50,-40,-30,-30,-30,-30,-40,-50,
+      -40,-20,  0,  0,  0,  0,-20,-40,
+      -30,  0, 10, 15, 15, 10,  0,-30,
+      -30,  5, 15, 20, 20, 15,  5,-30,
+      -30,  0, 15, 20, 20, 15,  0,-30,
+      -30,  5, 10, 15, 15, 10,  5,-30,
+      -40,-20,  0,  5,  5,  0,-20,-40,
+      -50,-40,-30,-30,-30,-30,-40,-50
+    ];
+
+    function evaluateBoardHeuristic(chessInstance) {
+      if (chessInstance.in_checkmate()) {
+        return chessInstance.turn() === 'w' ? -10000 : 10000;
+      }
+      if (chessInstance.in_draw() || chessInstance.in_stalemate() || chessInstance.in_threefold_repetition()) {
+        return 0;
+      }
+
+      const board = chessInstance.board();
+      let whiteScore = 0;
+      let blackScore = 0;
+
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const piece = board[r][c];
+          if (!piece) continue;
+          const base = PIECE_VALUES[piece.type] || 0;
+          let posBonus = 0;
+          const idx = piece.color === 'w' ? r * 8 + c : (7 - r) * 8 + c;
+          if (piece.type === 'p') posBonus = PST_PAWN[idx];
+          else if (piece.type === 'n') posBonus = PST_KNIGHT[idx];
+          else if (piece.type === 'b' || piece.type === 'r' || piece.type === 'q') {
+            // Center control bonus
+            if (r >= 2 && r <= 5 && c >= 2 && c <= 5) posBonus = 12;
+          }
+
+          if (piece.color === 'w') whiteScore += base + posBonus;
+          else blackScore += base + posBonus;
+        }
+      }
+      return whiteScore - blackScore; // Positive favors White
+    }
+
+    function scoreToWinProbability(cpScore, perspectiveColor) {
+      const signed = perspectiveColor === 'w' ? cpScore : -cpScore;
+      // Sigmoid mapping from centipawns to [0, 1]
+      return 1 / (1 + Math.exp(-signed / 380));
+    }
+
+    class MCTSNode {
+      constructor(fen, parent = null, moveSan = null, playerWhoMoved = null, priorWinRate = 0.5, priorVisits = 0) {
+        this.fen = fen;
+        this.parent = parent;
+        this.moveSan = moveSan;
+        this.playerWhoMoved = playerWhoMoved; // Color that played moveSan to reach this node
+        this.wins = priorWinRate * priorVisits;
+        this.visits = priorVisits;
+        this.priorWinRate = priorWinRate;
+        this.children = [];
+        this.untriedMoves = null;
+      }
+
+      getUCB1(explorationC) {
+        if (this.visits === 0) {
+          return Infinity;
+        }
+        const parentVisits = this.parent ? Math.max(1, this.parent.visits) : 1;
+        const exploitation = this.wins / this.visits;
+        const exploration = explorationC * Math.sqrt(Math.log(parentVisits) / this.visits);
+        return exploitation + exploration;
+      }
+    }
+
+    function runMCTSSearch(rootFen, timeLimitMs, explorationC, rolloutDepth, fastMode = false) {
+      const startTime = performance.now();
+      const rootChess = new Chess(rootFen);
+      const rootTurn = rootChess.turn();
+      const legalMoves = rootChess.moves();
+
+      if (legalMoves.length === 0) {
+        return { bestMove: null, simulations: 0, candidates: [], winProbWhite: 0.5 };
+      }
+      if (legalMoves.length === 1 && !fastMode) {
+        const singleMove = legalMoves[0];
+        rootChess.move(singleMove);
+        const wpWhite = scoreToWinProbability(evaluateBoardHeuristic(rootChess), 'w');
+        return {
+          bestMove: singleMove,
+          simulations: 1,
+          candidates: [{ move: singleMove, visits: 1, winRate: rootTurn === 'w' ? wpWhite : 1 - wpWhite, ucb1: 1.0 }],
+          winProbWhite: wpWhite,
+        };
+      }
+
+      const rootNode = new MCTSNode(rootFen, null, null, rootTurn === 'w' ? 'b' : 'w');
+      rootNode.untriedMoves = [...legalMoves];
+
+      // Inject learned prior knowledge into root children right away for strong policy guidance
+      const rootNormFen = normalizeFen(rootFen);
+      const learnedState = mctsKnowledge[rootNormFen];
+
+      let simulations = 0;
+      const maxSimulations = fastMode ? 45 : 3500;
+
+      while (simulations < maxSimulations && (performance.now() - startTime) < timeLimitMs) {
+        let node = rootNode;
+        const simChess = new Chess(rootFen);
+
+        // 1. SELECTION
+        while (node.untriedMoves !== null && node.untriedMoves.length === 0 && node.children.length > 0) {
+          let bestChild = node.children[0];
+          let bestScore = -Infinity;
+          for (let i = 0; i < node.children.length; i++) {
+            const ucb = node.children[i].getUCB1(explorationC);
+            if (ucb > bestScore) {
+              bestScore = ucb;
+              bestChild = node.children[i];
+            }
+          }
+          node = bestChild;
+          simChess.move(node.moveSan);
+        }
+
+        // 2. EXPANSION
+        if (node.untriedMoves === null) {
+          node.untriedMoves = simChess.moves();
+        }
+        if (node.untriedMoves.length > 0 && !simChess.game_over()) {
+          // Pick move weighted slightly toward learned moves if at root
+          let pickIdx = Math.floor(Math.random() * node.untriedMoves.length);
+          if (node === rootNode && learnedState) {
+            for (let i = 0; i < node.untriedMoves.length; i++) {
+              const cand = node.untriedMoves[i];
+              if (learnedState.moves[cand] && learnedState.moves[cand].n > 0) {
+                pickIdx = i;
+                break;
+              }
+            }
+          }
+
+          const chosenSan = node.untriedMoves.splice(pickIdx, 1)[0];
+          const moverColor = simChess.turn();
+          simChess.move(chosenSan);
+
+          // Check learned prior statistics for this (state, action) pair
+          let priorWinRate = 0.5;
+          let priorVisits = 0;
+          const parentNorm = normalizeFen(node.fen);
+          if (mctsKnowledge[parentNorm] && mctsKnowledge[parentNorm].moves[chosenSan]) {
+            const stat = mctsKnowledge[parentNorm].moves[chosenSan];
+            if (stat.n > 0) {
+              priorWinRate = stat.w / stat.n;
+              // Cap prior virtual visits so live search still adapts dynamically
+              priorVisits = Math.min(18, Math.ceil(stat.n / 4));
+            }
+          }
+
+          const childNode = new MCTSNode(simChess.fen(), node, chosenSan, moverColor, priorWinRate, priorVisits);
+          node.children.push(childNode);
+          node = childNode;
+        }
+
+        // 3. SIMULATION (Guided Semi-Greedy Playout)
+        let depth = 0;
+        while (!simChess.game_over() && depth < rolloutDepth) {
+          const moves = simChess.moves({ verbose: true });
+          if (moves.length === 0) break;
+
+          // 70% tactical capture/check preference, 30% random exploration
+          let selectedMove = null;
+          if (Math.random() < 0.7) {
+            const tactical = moves.filter(m => m.captured || m.san.includes('+') || m.san.includes('#'));
+            if (tactical.length > 0) {
+              selectedMove = tactical[Math.floor(Math.random() * tactical.length)];
+            }
+          }
+          if (!selectedMove) {
+            selectedMove = moves[Math.floor(Math.random() * moves.length)];
+          }
+          simChess.move(selectedMove);
+          depth++;
+        }
+
+        // Evaluate terminal or rollout leaf position
+        let whiteWinProb = 0.5;
+        if (simChess.in_checkmate()) {
+          whiteWinProb = simChess.turn() === 'w' ? 0.0 : 1.0;
+        } else if (simChess.in_draw() || simChess.in_stalemate() || simChess.in_threefold_repetition()) {
+          whiteWinProb = 0.5;
+        } else {
+          const cp = evaluateBoardHeuristic(simChess);
+          whiteWinProb = scoreToWinProbability(cp, 'w');
+        }
+
+        // 4. BACKPROPAGATION
+        let curr = node;
+        while (curr !== null) {
+          curr.visits += 1;
+          if (curr.playerWhoMoved === 'w') {
+            curr.wins += whiteWinProb;
+          } else {
+            curr.wins += (1.0 - whiteWinProb);
+          }
+          curr = curr.parent;
+        }
+
+        simulations++;
+      }
+
+      // Rank root children by robust visit count + win rate
+      const ranked = rootNode.children
+        .map(child => {
+          const winRate = child.visits > 0 ? child.wins / child.visits : 0.5;
+          return {
+            move: child.moveSan,
+            visits: child.visits,
+            winRate,
+            ucb1: child.getUCB1(explorationC),
+          };
+        })
+        .sort((a, b) => (b.visits - a.visits) || (b.winRate - a.winRate));
+
+      const bestCandidate = ranked[0] || { move: legalMoves[0], visits: 1, winRate: 0.5, ucb1: 0 };
+      const winProbWhite = rootTurn === 'w' ? bestCandidate.winRate : 1.0 - bestCandidate.winRate;
+
+      return {
+        bestMove: bestCandidate.move,
+        simulations,
+        candidates: ranked.slice(0, 6),
+        winProbWhite,
+      };
+    }
+
+    // =========================================================================
+    // 6. PLAYER MODE UI & CHESSBOARD INTERACTION
+    // =========================================================================
+    function renderBoard() {
+      const boardEl = document.getElementById('chessBoard');
+      if (!boardEl) return;
+      boardEl.innerHTML = '';
+
+      const boardState = game.board();
+      const inCheck = game.in_check();
+      const turnColor = game.turn();
+
+      const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+      const ranks = ['8', '7', '6', '5', '4', '3', '2', '1'];
+
+      const rowOrder = playerColor === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+      const colOrder = playerColor === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+
+      for (let ri = 0; ri < 8; ri++) {
+        const r = rowOrder[ri];
+        for (let ci = 0; ci < 8; ci++) {
+          const c = colOrder[ci];
+          const sqName = files[c] + ranks[r];
+          const isLight = (r + c) % 2 === 0;
+          const piece = boardState[r][c];
+
+          const cell = document.createElement('div');
+          let sqClass = isLight ? 'sq-light' : 'sq-dark';
+
+          if (selectedSquare === sqName) {
+            sqClass = 'sq-selected';
+          } else if (lastMove && (lastMove.from === sqName || lastMove.to === sqName)) {
+            sqClass = isLight ? 'sq-last-light' : 'sq-last-dark';
+          }
+
+          if (inCheck && piece && piece.type === 'k' && piece.color === turnColor) {
+            sqClass = 'sq-check';
+          }
+
+          cell.className = `sq-cell relative flex items-center justify-center cursor-pointer select-none ${sqClass}`;
+          cell.onclick = () => onSquareClick(sqName);
+
+          // Coordinate labels on edges
+          if (ci === 0) {
+            const rankLabel = document.createElement('span');
+            rankLabel.className = `absolute top-0.5 left-1 text-[10px] font-mono font-bold pointer-events-none ${isLight ? 'text-slate-600' : 'text-slate-200'}`;
+            rankLabel.textContent = ranks[r];
+            cell.appendChild(rankLabel);
+          }
+          if (ri === 7) {
+            const fileLabel = document.createElement('span');
+            fileLabel.className = `absolute bottom-0.5 right-1 text-[10px] font-mono font-bold pointer-events-none ${isLight ? 'text-slate-600' : 'text-slate-200'}`;
+            fileLabel.textContent = files[c];
+            cell.appendChild(fileLabel);
+          }
+
+          // Piece SVG
+          if (piece) {
+            const key = piece.color + piece.type.toUpperCase();
+            cell.insertAdjacentHTML('beforeend', PIECE_SVGS[key]);
+          }
+
+          // Legal Target Indicator Dot / Ring
+          const targetMove = legalTargets.find(m => m.to === sqName);
+          if (targetMove) {
+            const indicator = document.createElement('div');
+            if (piece) {
+              indicator.className = 'absolute inset-1 rounded-full border-4 border-emerald-500/80 pointer-events-none';
+            } else {
+              indicator.className = 'w-3.5 h-3.5 rounded-full bg-emerald-500/75 pointer-events-none shadow';
+            }
+            cell.appendChild(indicator);
+          }
+
+          boardEl.appendChild(cell);
+        }
+      }
+
+      updateCapturedPiecesUI();
+      updateGameStatusUI();
+    }
+
+    function onSquareClick(sqName) {
+      if (isAiThinking || game.game_over()) return;
+      if (game.turn() !== playerColor) return;
+
+      // If clicking a legal target square for the currently selected piece
+      const matchedMoves = legalTargets.filter(m => m.to === sqName);
+      if (selectedSquare && matchedMoves.length > 0) {
+        // Check pawn promotion
+        if (matchedMoves[0].flags.includes('p')) {
+          pendingPromotionMove = { from: selectedSquare, to: sqName };
+          openPromotionModal(playerColor);
+          return;
+        }
+        executePlayerMove({ from: selectedSquare, to: sqName });
+        return;
+      }
+
+      // Select own piece
+      const piece = game.get(sqName);
+      if (piece && piece.color === playerColor) {
+        if (selectedSquare === sqName) {
+          selectedSquare = null;
+          legalTargets = [];
+        } else {
+          selectedSquare = sqName;
+          legalTargets = game.moves({ square: sqName, verbose: true });
+        }
+      } else {
+        selectedSquare = null;
+        legalTargets = [];
+      }
+
+      renderBoard();
+    }
+
+    function openPromotionModal(color) {
+      const modal = document.getElementById('promotionModal');
+      const container = document.getElementById('promotionChoices');
+      const pieces = ['q', 'r', 'b', 'n'];
+      container.innerHTML = pieces.map(p => {
+        const key = color + p.toUpperCase();
+        return `
+          <button onclick="confirmPromotion('${p}')" class="p-2 rounded-xl bg-slate-800 hover:bg-emerald-600/30 border border-slate-700 hover:border-emerald-400 flex items-center justify-center aspect-square transition">
+            ${PIECE_SVGS[key]}
+          </button>
+        `;
+      }).join('');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function confirmPromotion(pieceType) {
+      const modal = document.getElementById('promotionModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      if (pendingPromotionMove) {
+        executePlayerMove({ ...pendingPromotionMove, promotion: pieceType });
+        pendingPromotionMove = null;
+      }
+    }
+
+    function executePlayerMove(moveConfig) {
+      const moveResult = game.move(moveConfig);
+      if (!moveResult) return;
+
+      selectedSquare = null;
+      legalTargets = [];
+      lastMove = { from: moveResult.from, to: moveResult.to };
+
+      if (game.in_check()) playSound('check');
+      else if (moveResult.captured) playSound('capture');
+      else playSound('move');
+
+      renderBoard();
+      updateMoveHistoryUI();
+
+      if (game.game_over()) {
+        handleGameOverRecord();
+        return;
+      }
+
+      triggerAIMove();
+    }
+
+    function triggerAIMove() {
+      if (game.game_over() || game.turn() === playerColor) return;
+
+      isAiThinking = true;
+      document.getElementById('aiThinkingBadge').classList.remove('hidden');
+      updateGameStatusUI();
+
+      // Yield briefly so UI renders thinking badge smoothly
+      setTimeout(() => {
+        const result = runMCTSSearch(
+          game.fen(),
+          mctsConfig.thinkingTimeMs,
+          mctsConfig.explorationC,
+          mctsConfig.rolloutDepth,
+          false
+        );
+
+        isAiThinking = false;
+        document.getElementById('aiThinkingBadge').classList.add('hidden');
+
+        if (result.bestMove) {
+          const moveResult = game.move(result.bestMove);
+          if (moveResult) {
+            lastMove = { from: moveResult.from, to: moveResult.to };
+            if (game.in_check()) playSound('check');
+            else if (moveResult.captured) playSound('capture');
+            else playSound('move');
+          }
+        }
+
+        renderMctsTelemetry(result);
+        updateEvaluationBar(result.winProbWhite);
+        renderBoard();
+        updateMoveHistoryUI();
+
+        if (game.game_over()) {
+          handleGameOverRecord();
+        }
+      }, 45);
+    }
+
+    function handleGameOverRecord() {
+      const history = game.history();
+      let winner = 'd';
+      if (game.in_checkmate()) {
+        // Whoever just moved won
+        winner = game.turn() === 'w' ? 'b' : 'w';
+      }
+      recordSequenceToKnowledge(history, winner, 1);
+      updateKnowledgeCounters();
+    }
+
+    function renderMctsTelemetry(result) {
+      document.getElementById('mctsSimCountBadge').textContent = `${result.simulations.toLocaleString()} 시뮬레이션`;
+      const tbody = document.getElementById('mctsCandidatesBody');
+      if (!result.candidates || result.candidates.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" class="py-6 text-center text-slate-500 font-sans">탐색 가능한 후보 수가 없습니다.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = result.candidates.map((cand, idx) => {
+        const isBest = idx === 0;
+        const winPct = (cand.winRate * 100).toFixed(1);
+        const ucbText = Number.isFinite(cand.ucb1) ? cand.ucb1.toFixed(3) : '∞';
+        return `
+          <tr class="${isBest ? 'bg-emerald-500/10 text-emerald-300 font-bold' : 'text-slate-300'}">
+            <td class="py-2 px-3 flex items-center gap-1.5">
+              ${isBest ? '<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>' : ''}
+              <span>${cand.move}</span>
+            </td>
+            <td class="py-2 px-3 text-right">${cand.visits}</td>
+            <td class="py-2 px-3 text-right">${winPct}%</td>
+            <td class="py-2 px-3 text-right">${ucbText}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function updateEvaluationBar(winProbWhite) {
+      const pct = Math.max(3, Math.min(97, winProbWhite * 100));
+      document.getElementById('evalBarFill').style.width = `${pct.toFixed(1)}%`;
+      document.getElementById('evalScoreText').textContent = `${(winProbWhite * 100).toFixed(1)}%`;
+    }
+
+    function updateGameStatusUI() {
+      const statusText = document.getElementById('gameStatusText');
+      const turnBadge = document.getElementById('turnIndicatorBadge');
+      const openingBadge = document.getElementById('openingNameBadge');
+
+      openingBadge.textContent = detectCurrentOpeningName();
+
+      if (game.in_checkmate()) {
+        const winnerStr = game.turn() === 'w' ? '흑(Black)' : '백(White)';
+        statusText.textContent = `체크메이트! ${winnerStr} 승리 (자동 학습 완료)`;
+        turnBadge.textContent = '대국 종료';
+        turnBadge.className = 'px-2 py-0.5 text-[11px] font-semibold rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30';
+      } else if (game.in_draw() || game.in_stalemate() || game.in_threefold_repetition()) {
+        statusText.textContent = '무승부로 대국이 종료되었습니다 (자동 학습 완료)';
+        turnBadge.textContent = '무승부';
+        turnBadge.className = 'px-2 py-0.5 text-[11px] font-semibold rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30';
+      } else if (isAiThinking) {
+        statusText.textContent = 'Chess2000 MCTS 엔진이 최적의 수를 탐색 중입니다...';
+        turnBadge.textContent = 'AI 사고 중';
+        turnBadge.className = 'px-2 py-0.5 text-[11px] font-semibold rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30';
+      } else {
+        const isMyTurn = game.turn() === playerColor;
+        const checkNotice = game.in_check() ? ' [체크!]' : '';
+        statusText.textContent = isMyTurn
+          ? `당신의 차례입니다 (${playerColor === 'w' ? '백' : '흑'})${checkNotice}`
+          : `AI 차례입니다${checkNotice}`;
+        turnBadge.textContent = isMyTurn ? '내 차례' : '상대 차례';
+        turnBadge.className = isMyTurn
+          ? 'px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+          : 'px-2 py-0.5 text-[11px] font-semibold rounded-full bg-slate-700 text-slate-300';
+      }
+    }
+
+    function updateCapturedPiecesUI() {
+      const history = game.history({ verbose: true });
+      const capturedByWhite = [];
+      const capturedByBlack = [];
+      const symbols = { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛' };
+
+      for (const m of history) {
+        if (m.captured) {
+          if (m.color === 'w') capturedByWhite.push(symbols[m.captured] || '');
+          else capturedByBlack.push(symbols[m.captured] || '');
+        }
+      }
+
+      const playerBar = document.getElementById('playerCapturedBar');
+      const aiBar = document.getElementById('aiCapturedBar');
+      if (playerColor === 'w') {
+        playerBar.textContent = capturedByWhite.length ? `잡은 기물: ${capturedByWhite.join(' ')}` : '잡은 기물 없음';
+        aiBar.textContent = capturedByBlack.length ? `잡은 기물: ${capturedByBlack.join(' ')}` : '잡은 기물 없음';
+      } else {
+        playerBar.textContent = capturedByBlack.length ? `잡은 기물: ${capturedByBlack.join(' ')}` : '잡은 기물 없음';
+        aiBar.textContent = capturedByWhite.length ? `잡은 기물: ${capturedByWhite.join(' ')}` : '잡은 기물 없음';
+      }
+    }
+
+    function updateMoveHistoryUI() {
+      const listEl = document.getElementById('moveHistoryList');
+      const history = game.history();
+      if (history.length === 0) {
+        listEl.innerHTML = `<div class="text-slate-500 text-center py-12 font-sans">아직 진행된 수가 없습니다.</div>`;
+        return;
+      }
+
+      let html = '';
+      for (let i = 0; i < history.length; i += 2) {
+        const moveNum = Math.floor(i / 2) + 1;
+        const wMove = history[i] || '';
+        const bMove = history[i + 1] || '';
+        html += `
+          <div class="grid grid-cols-12 px-2 py-1 rounded hover:bg-slate-900">
+            <span class="col-span-2 text-slate-500">${moveNum}.</span>
+            <span class="col-span-5 text-white font-semibold">${wMove}</span>
+            <span class="col-span-5 text-emerald-300 font-semibold">${bMove}</span>
+          </div>
+        `;
+      }
+      listEl.innerHTML = html;
+      listEl.scrollTop = listEl.scrollHeight;
+    }
+
+    function undoMove() {
+      if (isAiThinking) return;
+      if (game.history().length === 0) {
+        showToast('무를 수 있는 기보가 없습니다.', 'info');
+        return;
+      }
+      // Undo AI move + Player move
+      game.undo();
+      if (game.turn() !== playerColor && game.history().length > 0) {
+        game.undo();
+      }
+      selectedSquare = null;
+      legalTargets = [];
+      const hist = game.history({ verbose: true });
+      lastMove = hist.length > 0 ? { from: hist[hist.length - 1].from, to: hist[hist.length - 1].to } : null;
+      renderBoard();
+      updateMoveHistoryUI();
+      showToast('한 수 물렀습니다.', 'info');
+    }
+
+    function flipSides() {
+      if (isAiThinking) return;
+      playerColor = playerColor === 'w' ? 'b' : 'w';
+      document.getElementById('playerColorLabel').textContent = playerColor === 'w' ? '백 / White' : '흑 / Black';
+      resetGame();
+      showToast(`진영이 ${playerColor === 'w' ? '백(White)' : '흑(Black)'}으로 전환되었습니다.`, 'info');
+    }
+
+    function resetGame() {
+      if (isAiThinking) return;
+      game.reset();
+      selectedSquare = null;
+      legalTargets = [];
+      lastMove = null;
+      updateEvaluationBar(0.5);
+      document.getElementById('mctsSimCountBadge').textContent = '0 시뮬레이션';
+      document.getElementById('mctsCandidatesBody').innerHTML = `<tr><td colspan="4" class="py-6 text-center text-slate-500 font-sans">AI가 수를 계산하면 트리 탐색 통계가 표시됩니다.</td></tr>`;
+      renderBoard();
+      updateMoveHistoryUI();
+
+      if (playerColor === 'b') {
+        triggerAIMove();
+      }
+    }
+
+    function copyCurrentPGN() {
+      const pgn = game.pgn();
+      if (!pgn) {
+        showToast('복사할 기보가 아직 없습니다.', 'info');
+        return;
+      }
+      copyTextToClipboard(pgn, '현재 대국의 PGN 기보가 클립보드에 복사되었습니다.');
+    }
+
+    // =========================================================================
+    // 7. MODE SWITCHING & DEVELOPER AUTHENTICATION (PASSWORD: chess123)
+    // =========================================================================
+    function switchToPlayerMode() {
+      document.getElementById('playerView').classList.remove('hidden');
+      document.getElementById('devView').classList.add('hidden');
+
+      document.getElementById('btnPlayerMode').className = 'px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all bg-emerald-600 text-white shadow';
+      document.getElementById('btnDevMode').className = 'px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all text-slate-300 hover:text-white flex items-center gap-1.5';
+      renderBoard();
+    }
+
+    function requestDevMode() {
+      if (isDevAuthenticated) {
+        activateDevView();
+        return;
+      }
+      const modal = document.getElementById('passwordModal');
+      const input = document.getElementById('devPasswordInput');
+      const err = document.getElementById('devPasswordError');
+      input.value = '';
+      err.classList.add('hidden');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      setTimeout(() => input.focus(), 50);
+    }
+
+    function closePasswordModal() {
+      const modal = document.getElementById('passwordModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function submitDevPassword(event) {
+      event.preventDefault();
+      const inputVal = document.getElementById('devPasswordInput').value.trim();
+      if (inputVal === DEV_PASSWORD) {
+        isDevAuthenticated = true;
+        closePasswordModal();
+        const lockIcon = document.getElementById('devLockIcon');
+        if (lockIcon) {
+          lockIcon.classList.remove('text-amber-400');
+          lockIcon.classList.add('text-emerald-300');
+        }
+        activateDevView();
+        showToast('개발자 모드 인증에 성공했습니다!', 'success');
+      } else {
+        document.getElementById('devPasswordError').classList.remove('hidden');
+        playSound('capture');
+      }
+    }
+
+    function activateDevView() {
+      document.getElementById('playerView').classList.add('hidden');
+      document.getElementById('devView').classList.remove('hidden');
+
+      document.getElementById('btnDevMode').className = 'px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all bg-amber-500 text-slate-950 shadow flex items-center gap-1.5';
+      document.getElementById('btnPlayerMode').className = 'px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all text-slate-300 hover:text-white';
+
+      updateKnowledgeCounters();
+      renderAdminBoard();
+      renderKnowledgeInspector();
+    }
+
+    function switchDevTab(tabKey) {
+      const tabs = ['selfplay', 'manual', 'github', 'params'];
+      tabs.forEach(t => {
+        const panel = document.getElementById(`devTab-${t}`);
+        const btn = document.getElementById(`tabBtn-${t}`);
+        if (t === tabKey) {
+          panel.classList.remove('hidden');
+          btn.className = 'dev-tab-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-600 text-white shadow transition';
+        } else {
+          panel.classList.add('hidden');
+          btn.className = 'dev-tab-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-800 text-slate-300 hover:text-white transition';
+        }
+      });
+
+      if (tabKey === 'manual') renderAdminBoard();
+      if (tabKey === 'params') renderKnowledgeInspector();
+    }
+
+    // =========================================================================
+    // 8. TRAINING METHOD 1: 1-SECOND FAST SELF-PLAY BURST
+    // =========================================================================
+    let isSelfPlaying = false;
+
+    function runFastSelfPlay(durationMs = 1000) {
+      if (isSelfPlaying) return;
+      isSelfPlaying = true;
+
+      const btn1 = document.getElementById('btnRunSelfPlay1s');
+      const btn3 = document.getElementById('btnRunSelfPlay3s');
+      btn1.disabled = true;
+      btn3.disabled = true;
+      btn1.classList.add('opacity-60');
+      btn3.classList.add('opacity-60');
+
+      const startTotal = performance.now();
+      let gamesCompleted = 0;
+      let wWins = 0;
+      let bWins = 0;
+      let draws = 0;
+
+      const logBox = document.getElementById('selfPlayLogBox');
+      const statusLabel = document.getElementById('selfPlayStatusLabel');
+      const pctLabel = document.getElementById('selfPlayPercent');
+      const bar = document.getElementById('selfPlayProgressBar');
+
+      function simulateSingleFastGame() {
+        const sim = new Chess();
+        const playedMoves = [];
+        let plies = 0;
+        const maxPlies = 90;
+
+        while (!sim.game_over() && plies < maxPlies) {
+          const fenKey = normalizeFen(sim.fen());
+          const legal = sim.moves({ verbose: true });
+          if (legal.length === 0) break;
+
+          let chosen = null;
+          const known = mctsKnowledge[fenKey];
+
+          // Policy + Tactical Rollout Selection
+          if (known && Math.random() < 0.65) {
+            let bestSan = null;
+            let bestScore = -1;
+            for (const san in known.moves) {
+              const st = known.moves[san];
+              const rate = st.n > 0 ? (st.w + 0.5) / (st.n + 1) : 0.5;
+              const jitter = Math.random() * 0.25;
+              if (rate + jitter > bestScore) {
+                bestScore = rate + jitter;
+                bestSan = san;
+              }
+            }
+            if (bestSan) {
+              chosen = legal.find(m => m.san === bestSan) || null;
+            }
+          }
+
+          if (!chosen) {
+            // Prefer captures / promotions / checks with 55% probability
+            const sharp = legal.filter(m => m.captured || m.promotion || m.san.includes('+'));
+            if (sharp.length > 0 && Math.random() < 0.55) {
+              chosen = sharp[Math.floor(Math.random() * sharp.length)];
+            } else {
+              chosen = legal[Math.floor(Math.random() * legal.length)];
+            }
+          }
+
+          const res = sim.move(chosen);
+          if (!res) break;
+          playedMoves.push(res.san);
+          plies++;
+        }
+
+        let winner = 'd';
+        if (sim.in_checkmate()) {
+          winner = sim.turn() === 'w' ? 'b' : 'w';
+        } else {
+          const cp = evaluateBoardHeuristic(sim);
+          if (cp >= 260) winner = 'w';
+          else if (cp <= -260) winner = 'b';
+          else winner = 'd';
+        }
+
+        if (winner === 'w') wWins++;
+        else if (winner === 'b') bWins++;
+        else draws++;
+
+        // 이긴 쪽 모든 수: 승리점수 +1, 진행점수 +1 / 진 쪽 모든 수: 진행점수 +1
+        recordSequenceToKnowledge(playedMoves, winner, 1);
+        gamesCompleted++;
+      }
+
+      function stepBatch() {
+        const now = performance.now();
+        const elapsed = now - startTotal;
+        const progress = Math.min(100, Math.round((elapsed / durationMs) * 100));
+
+        statusLabel.textContent = `자가 대국 고속 학습 진행 중... (${gamesCompleted}판 완료)`;
+        pctLabel.textContent = `${progress}%`;
+        bar.style.width = `${progress}%`;
+
+        // Run a small chunk of games per frame (~12ms budget) so UI stays responsive
+        const chunkDeadline = performance.now() + 14;
+        while (performance.now() < chunkDeadline && (performance.now() - startTotal) < durationMs) {
+          simulateSingleFastGame();
+        }
+
+        if ((performance.now() - startTotal) < durationMs) {
+          setTimeout(stepBatch, 0);
+        } else {
+          const finalElapsed = ((performance.now() - startTotal) / 1000).toFixed(2);
+          statusLabel.textContent = `완료! ${finalElapsed}초 동안 ${gamesCompleted}판 자가 대국 학습됨`;
+          pctLabel.textContent = '100%';
+          bar.style.width = '100%';
+
+          document.getElementById('batchGamesCount').textContent = `${gamesCompleted} 판`;
+          document.getElementById('batchWDL').textContent = `${wWins} / ${bWins} / ${draws}`;
+          document.getElementById('batchElapsed').textContent = `${finalElapsed}s`;
+
+          updateKnowledgeCounters();
+          playSound('train');
+
+          const entry = document.createElement('div');
+          entry.className = 'text-emerald-300';
+          entry.textContent = `[${new Date().toLocaleTimeString()}] ${finalElapsed}초 자가 대국 ${gamesCompleted}판 완료 (백승:${wWins}, 흑승:${bWins}, 무:${draws}) · 누적 포지션 ${Object.keys(mctsKnowledge).length.toLocaleString()}개`;
+          logBox.prepend(entry);
+
+          btn1.disabled = false;
+          btn3.disabled = false;
+          btn1.classList.remove('opacity-60');
+          btn3.classList.remove('opacity-60');
+          isSelfPlaying = false;
+
+          showToast(`${finalElapsed}초 만에 ${gamesCompleted}판 자가 대국 학습 완료!`, 'success');
+        }
+      }
+
+      stepBatch();
+    }
+
+    // =========================================================================
+    // 9. TRAINING METHOD 2: ADMIN MANUAL GAME INPUT (BOARD + PGN)
+    // =========================================================================
+    function renderAdminBoard() {
+      const boardEl = document.getElementById('adminChessBoard');
+      if (!boardEl) return;
+      boardEl.innerHTML = '';
+
+      const boardState = adminGame.board();
+      const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+      const ranks = ['8', '7', '6', '5', '4', '3', '2', '1'];
+
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const sqName = files[c] + ranks[r];
+          const isLight = (r + c) % 2 === 0;
+          const piece = boardState[r][c];
+
+          const cell = document.createElement('div');
+          let sqClass = isLight ? 'sq-light' : 'sq-dark';
+          if (adminSelectedSquare === sqName) sqClass = 'sq-selected';
+
+          cell.className = `sq-cell relative flex items-center justify-center cursor-pointer select-none ${sqClass}`;
+          cell.onclick = () => onAdminSquareClick(sqName);
+
+          if (piece) {
+            const key = piece.color + piece.type.toUpperCase();
+            cell.insertAdjacentHTML('beforeend', PIECE_SVGS[key]);
+          }
+
+          if (adminLegalTargets.some(m => m.to === sqName)) {
+            const dot = document.createElement('div');
+            dot.className = piece
+              ? 'absolute inset-1 rounded-full border-4 border-emerald-500/80 pointer-events-none'
+              : 'w-3 h-3 rounded-full bg-emerald-500/80 pointer-events-none';
+            cell.appendChild(dot);
+          }
+
+          boardEl.appendChild(cell);
+        }
+      }
+
+      const hist = adminGame.history();
+      document.getElementById('adminBoardMovesText').textContent = hist.length
+        ? `입력된 수 (${hist.length}수): ${adminGame.pgn()}`
+        : '입력된 수: (없음)';
+    }
+
+    function onAdminSquareClick(sqName) {
+      const matched = adminLegalTargets.filter(m => m.to === sqName);
+      if (adminSelectedSquare && matched.length > 0) {
+        adminGame.move({ from: adminSelectedSquare, to: sqName, promotion: 'q' });
+        adminSelectedSquare = null;
+        adminLegalTargets = [];
+        playSound('move');
+        renderAdminBoard();
+        return;
+      }
+
+      const piece = adminGame.get(sqName);
+      if (piece && piece.color === adminGame.turn()) {
+        adminSelectedSquare = adminSelectedSquare === sqName ? null : sqName;
+        adminLegalTargets = adminSelectedSquare ? adminGame.moves({ square: sqName, verbose: true }) : [];
+      } else {
+        adminSelectedSquare = null;
+        adminLegalTargets = [];
+      }
+      renderAdminBoard();
+    }
+
+    function adminBoardUndo() {
+      adminGame.undo();
+      adminSelectedSquare = null;
+      adminLegalTargets = [];
+      renderAdminBoard();
+    }
+
+    function adminBoardReset() {
+      adminGame.reset();
+      adminSelectedSquare = null;
+      adminLegalTargets = [];
+      renderAdminBoard();
+    }
+
+    function trainFromAdminBoard(winner) {
+      const history = adminGame.history();
+      if (history.length === 0) {
+        showToast('먼저 보드에서 최소 1수 이상 진행해주세요.', 'error');
+        return;
+      }
+      const learnedCount = recordSequenceToKnowledge(history, winner, 1);
+      updateKnowledgeCounters();
+      playSound('train');
+      const winnerLabel = winner === 'w'
+        ? '백 승리 (백: 승리+1·진행+1 / 흑: 진행+1)'
+        : winner === 'b'
+        ? '흑 승리 (흑: 승리+1·진행+1 / 백: 진행+1)'
+        : '무승부 (양측 진행+1)';
+      showToast(`직접 입력한 ${learnedCount}수 대국 학습 완료 — ${winnerLabel}`, 'success');
+      adminBoardReset();
+    }
+
+    function loadSamplePGN(preset) {
+      const pgnArea = document.getElementById('pgnInputArea');
+      const winnerSel = document.getElementById('pgnWinnerSelect');
+      if (preset === 'opera') {
+        pgnArea.value = '1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8#';
+        winnerSel.value = 'w';
+      } else if (preset === 'sicilian') {
+        pgnArea.value = '1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Be3 e5 7. Nb3 Be6 8. f3 Be7 9. Qd2 O-O 10. O-O-O Nbd7 11. g4 b5 12. g5 b4 13. Ne2 Ne8';
+        winnerSel.value = 'b';
+      } else if (preset === 'queensgambit') {
+        pgnArea.value = '1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. cxd5 exd5 5. Bg5 Be7 6. e3 O-O 7. Bd3 Nbd7 8. Qc2 Re8 9. Nf3 Nf8 10. O-O c6 11. Rab1';
+        winnerSel.value = 'w';
+      }
+      showToast('명국 샘플 기보가 입력창에 로드되었습니다.', 'info');
+    }
+
+    function parseMovesFromText(rawText) {
+      const cleaned = rawText
+        .replace(/\{[^}]*\}/g, ' ')
+        .replace(/\[[^\]]*\]/g, ' ')
+        .replace(/\d+\.(\.\.)?/g, ' ')
+        .replace(/(1-0|0-1|1\/2-1\/2|\*)/g, ' ')
+        .trim();
+
+      if (!cleaned) return [];
+      const tokens = cleaned.split(/\s+/);
+      const testGame = new Chess();
+      const validMoves = [];
+
+      for (const tok of tokens) {
+        const res = testGame.move(tok, { sloppy: true });
+        if (!res) break;
+        validMoves.push(res.san);
+      }
+      return validMoves;
+    }
+
+    function trainFromPGNText() {
+      const rawText = document.getElementById('pgnInputArea').value;
+      const moves = parseMovesFromText(rawText);
+      if (moves.length === 0) {
+        showToast('유효한 체스 기보(SAN/PGN)를 입력해주세요.', 'error');
+        return;
+      }
+
+      const winner = document.getElementById('pgnWinnerSelect').value;
+      const weight = parseInt(document.getElementById('pgnWeightSelect').value, 10) || 1;
+      const learnedCount = recordSequenceToKnowledge(moves, winner, weight);
+
+      updateKnowledgeCounters();
+      playSound('train');
+      showToast(`총 ${learnedCount}수의 기보가 학습되었습니다! (이긴 쪽: 승리+${weight}·진행+${weight} / 진 쪽: 진행+${weight})`, 'success');
+    }
+
+    // =========================================================================
+    // 10. GITHUB ISSUE STORAGE & SYNC (sunha12345/chess2000)
+    // =========================================================================
+    function buildExportPayload(maxStates = 120) {
+      // Sort by highest visits so most valuable learned states are preserved first
+      const sortedEntries = Object.entries(mctsKnowledge)
+        .sort((a, b) => b[1].visits - a[1].visits)
+        .slice(0, maxStates);
+
+      const compactKnowledge = {};
+      for (const [fen, data] of sortedEntries) {
+        compactKnowledge[fen] = {
+          visits: Math.round(data.visits),
+          wins: Math.round(data.wins),
+          moves: data.moves,
+        };
+      }
+
+      return {
+        engine: 'Chess2000-MCTS',
+        version: '2.0',
+        repo: `${GITHUB_OWNER}/${GITHUB_REPO}`,
+        exportedAt: new Date().toISOString(),
+        totalTrainedGames,
+        stateCount: sortedEntries.length,
+        knowledge: compactKnowledge,
+      };
+    }
+
+    function openGitHubIssueWebIntent() {
+      const payload = buildExportPayload(65);
+      const jsonString = JSON.stringify(payload);
+      const title = `[Chess2000 MCTS 학습데이터] ${new Date().toLocaleDateString('ko-KR')} (${payload.stateCount} 포지션 / ${totalTrainedGames} 대국)`;
+      const body = [
+        '### Chess2000 MCTS 자가학습 가중치 스냅샷',
+        `- **저장 시각**: ${payload.exportedAt}`,
+        `- **포함된 학습 포지션 수**: ${payload.stateCount}개`,
+        `- **누적 학습 대국 수**: ${totalTrainedGames}판`,
+        '',
+        '아래 JSON 블록은 Chess2000 개발자 모드에서 자동으로 불러올 수 있습니다.',
+        '',
+        '```json',
+        jsonString,
+        '```',
+      ].join('\n');
+
+      const issueUrl = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+      window.open(issueUrl, '_blank', 'noopener,noreferrer');
+      showToast('GitHub 새 Issue 작성 창을 열었습니다. Submit new issue를 눌러 저장하세요!', 'success');
+    }
+
+    async function saveViaGitHubAPI() {
+      const token = document.getElementById('githubPatInput').value.trim();
+      if (!token) {
+        showToast('GitHub Personal Access Token을 입력해주세요.', 'error');
+        return;
+      }
+
+      const btn = document.getElementById('btnSaveGithubApi');
+      btn.disabled = true;
+      btn.textContent = '저장 중...';
+
+      const payload = buildExportPayload(250);
+      const title = `[Chess2000 MCTS] 학습 데이터 백업 (${payload.stateCount} 포지션 · ${new Date().toLocaleString('ko-KR')})`;
+      const body = `### Chess2000 MCTS 학습 데이터\n\n\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``;
+
+      try {
+        const response = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/issues`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ title, body }),
+        });
+
+        if (!response.ok) {
+          const errData = await response.json().catch(() => ({}));
+          throw new Error(errData.message || `HTTP ${response.status}`);
+        }
+
+        const created = await response.json();
+        playSound('train');
+        showToast(`GitHub Issue #${created.number}에 성공적으로 저장되었습니다!`, 'success');
+        fetchFromGitHubIssues();
+      } catch (err) {
+        showToast(`GitHub API 저장 실패: ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'API 즉시 저장';
+      }
+    }
+
+    async function fetchFromGitHubIssues() {
+      const listEl = document.getElementById('githubIssuesList');
+      const btn = document.getElementById('btnFetchGithub');
+      btn.disabled = true;
+      btn.textContent = '조회 중...';
+      listEl.innerHTML = `<div class="text-slate-400 text-center py-16 animate-pulse">github.com/${GITHUB_OWNER}/${GITHUB_REPO} 의 Issue를 불러오는 중...</div>`;
+
+      try {
+        const response = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/issues?state=all&per_page=20`, {
+          headers: { 'Accept': 'application/vnd.github+json' },
+        });
+
+        if (!response.ok) {
+          throw new Error(`GitHub 응답 오류 (HTTP ${response.status})`);
+        }
+
+        const issues = await response.json();
+        const validIssues = issues.filter(item => !item.pull_request);
+
+        if (validIssues.length === 0) {
+          listEl.innerHTML = `<div class="text-slate-400 text-center py-16">아직 등록된 Issue가 없습니다. 왼쪽에서 첫 학습 데이터를 저장해보세요!</div>`;
+          return;
+        }
+
+        listEl.innerHTML = validIssues.map(issue => {
+          const hasJson = issue.body && issue.body.includes('"knowledge"');
+          const safeBody = encodeURIComponent(issue.body || '');
+          return `
+            <div class="p-3 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="font-mono text-emerald-400 font-bold">#${issue.number}</span>
+                  <span class="font-bold text-slate-100 truncate">${escapeHtml(issue.title)}</span>
+                </div>
+                <div class="text-[11px] text-slate-400 mt-0.5">
+                  작성일: ${new Date(issue.created_at).toLocaleString('ko-KR')} · ${hasJson ? '<span class="text-emerald-400">MCTS JSON 포함됨</span>' : '<span class="text-slate-500">일반 Issue</span>'}
+                </div>
+              </div>
+              ${hasJson ? `
+                <button onclick="mergeIssueBody('${safeBody}', ${issue.number})" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shrink-0 transition">
+                  병합하기
+                </button>
+              ` : ''}
+            </div>
+          `;
+        }).join('');
+
+        showToast(`${validIssues.length}개의 GitHub Issue를 불러왔습니다.`, 'info');
+      } catch (err) {
+        listEl.innerHTML = `<div class="text-rose-400 text-center py-16">불러오기 실패: ${escapeHtml(err.message)}</div>`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Issue 조회 & 병합';
+      }
+    }
+
+    function mergeParsedKnowledgeObject(parsed) {
+      if (!parsed || !parsed.knowledge || typeof parsed.knowledge !== 'object') {
+        throw new Error('올바른 Chess2000 MCTS JSON 형식이 아닙니다.');
+      }
+
+      let mergedStates = 0;
+      for (const [fen, data] of Object.entries(parsed.knowledge)) {
+        if (!mctsKnowledge[fen]) {
+          mctsKnowledge[fen] = { visits: 0, wins: 0, moves: {} };
+        }
+        mctsKnowledge[fen].visits += Number(data.visits) || 0;
+        mctsKnowledge[fen].wins += Number(data.wins) || 0;
+
+        if (data.moves && typeof data.moves === 'object') {
+          for (const [san, st] of Object.entries(data.moves)) {
+            if (!mctsKnowledge[fen].moves[san]) {
+              mctsKnowledge[fen].moves[san] = { n: 0, w: 0 };
+            }
+            mctsKnowledge[fen].moves[san].n += Number(st.n) || 0;
+            mctsKnowledge[fen].moves[san].w += Number(st.w) || 0;
+          }
+        }
+        mergedStates++;
+      }
+
+      if (parsed.totalTrainedGames) {
+        totalTrainedGames += Number(parsed.totalTrainedGames) || 0;
+      }
+      updateKnowledgeCounters();
+      return mergedStates;
+    }
+
+    function mergeIssueBody(encodedBody, issueNumber) {
+      try {
+        const body = decodeURIComponent(encodedBody);
+        const jsonMatch = body.match(/```json\s*([\s\S]*?)```/) || body.match(/(\{[\s\S]*"knowledge"[\s\S]*\})/);
+        if (!jsonMatch) {
+          throw new Error('Issue 본문에서 JSON 데이터를 찾을 수 없습니다.');
+        }
+        const parsed = JSON.parse(jsonMatch[1]);
+        const count = mergeParsedKnowledgeObject(parsed);
+        playSound('train');
+        showToast(`Issue #${issueNumber}에서 ${count}개 포지션 학습 데이터를 병합했습니다!`, 'success');
+      } catch (err) {
+        showToast(`병합 오류: ${err.message}`, 'error');
+      }
+    }
+
+    function importManualJSON() {
+      const raw = document.getElementById('manualJsonImportInput').value.trim();
+      if (!raw) {
+        showToast('JSON 데이터를 붙여넣어 주세요.', 'error');
+        return;
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        const count = mergeParsedKnowledgeObject(parsed);
+        document.getElementById('manualJsonImportInput').value = '';
+        playSound('train');
+        showToast(`${count}개 포지션 데이터가 엔진에 병합되었습니다!`, 'success');
+      } catch (err) {
+        showToast(`JSON 파싱 오류: ${err.message}`, 'error');
+      }
+    }
+
+    function copyKnowledgeJSON() {
+      const payload = buildExportPayload(300);
+      copyTextToClipboard(JSON.stringify(payload), '전체 학습 데이터 JSON이 클립보드에 복사되었습니다.');
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // =========================================================================
+    // 11. MCTS HYPERPARAMETERS & KNOWLEDGE INSPECTOR
+    // =========================================================================
+    function updateMctsParams() {
+      const timeVal = parseInt(document.getElementById('paramTimeRange').value, 10);
+      const cVal = parseFloat(document.getElementById('paramCRange').value);
+      const depthVal = parseInt(document.getElementById('paramDepthRange').value, 10);
+
+      mctsConfig.thinkingTimeMs = timeVal;
+      mctsConfig.explorationC = cVal;
+      mctsConfig.rolloutDepth = depthVal;
+
+      document.getElementById('paramTimeVal').textContent = `${timeVal} ms`;
+      document.getElementById('paramCVal').textContent = cVal.toFixed(2);
+      document.getElementById('paramDepthVal').textContent = `${depthVal} 수`;
+    }
+
+    function renderKnowledgeInspector() {
+      const listEl = document.getElementById('knowledgeInspectorList');
+      if (!listEl) return;
+
+      const topStates = Object.entries(mctsKnowledge)
+        .sort((a, b) => b[1].visits - a[1].visits)
+        .slice(0, 25);
+
+      if (topStates.length === 0) {
+        listEl.innerHTML = `<div class="text-slate-500 text-center py-16">학습된 포지션 데이터가 없습니다.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = topStates.map(([fen, data]) => {
+        const topMoves = Object.entries(data.moves)
+          .sort((a, b) => b[1].n - a[1].n)
+          .slice(0, 3)
+          .map(([san, s]) => `${san}(승리:${Math.round(s.w)}점 / 진행:${Math.round(s.n)}점 · 승률:${s.n > 0 ? Math.round((s.w / s.n) * 100) : 0}%)`)
+          .join(' · ');
+
+        return `
+          <div class="p-2.5 rounded-lg bg-slate-900 border border-slate-800 space-y-1">
+            <div class="flex justify-between text-[11px] text-slate-400">
+              <span class="truncate max-w-[70%]">FEN: ${fen}</span>
+              <span class="text-emerald-400 font-bold">총 진행점수: ${Math.round(data.visits)}</span>
+            </div>
+            <div class="text-xs text-amber-300 font-semibold">${topMoves || '기록된 수 없음'}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function resetToDefaultKnowledge() {
+      initializeDefaultKnowledge(false);
+      renderKnowledgeInspector();
+    }
+
+    // =========================================================================
+    // 12. CLIPBOARD & TOAST NOTIFICATION UTILITIES
+    // =========================================================================
+    function copyTextToClipboard(text, successMessage) {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        showToast(successMessage, 'success');
+      } catch (e) {
+        showToast('복사에 실패했습니다.', 'error');
+      }
+      document.body.removeChild(textarea);
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+      const styles = {
+        success: 'bg-emerald-950/95 border-emerald-500/60 text-emerald-200',
+        error: 'bg-rose-950/95 border-rose-500/60 text-rose-200',
+        info: 'bg-slate-900/95 border-slate-600 text-slate-100',
+      };
+      toast.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl backdrop-blur-md text-xs sm:text-sm font-medium transition-all duration-300 transform translate-y-2 opacity-0 ${styles[type] || styles.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+      }, 3200);
+    }
+
+    // =========================================================================
+    // 13. INITIALIZATION ON PAGE LOAD
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      initializeDefaultKnowledge(true);
+      renderBoard();
+      updateMoveHistoryUI();
+    });
+  </script>
+</body>
+</html>
