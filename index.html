@@ -549,10 +549,10 @@
               <span class="text-xs font-bold text-emerald-400">방법 A. 토큰 없이 즉시 GitHub Issue 생성 (추천)</span>
             </div>
             <p class="text-xs text-slate-400 leading-relaxed">
-              GitHub 로그인만 되어 있으면 별도 API 토큰 설정 없이 학습된 MCTS 가중치 데이터가 자동 입력된 새 Issue 창이 열립니다. 열린 페이지에서 <strong>Submit new issue</strong>만 누르면 저장됩니다!
+              버튼을 누르면 <strong>전체 학습 데이터(JSON)가 클립보드에 자동 복사</strong>되고 GitHub Issue 작성 창이 열립니다. 본문 칸에서 <kbd class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-mono">Ctrl+A</kbd> → <kbd class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-mono">Ctrl+V</kbd> 붙여넣기 후 <strong>Submit new issue</strong>를 눌러주세요!
             </p>
             <button onclick="openGitHubIssueWebIntent()" class="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm shadow transition flex items-center justify-center gap-2">
-              <span>GitHub Issue 새 글 작성 페이지로 보내기</span>
+              <span>학습 데이터 복사 & GitHub Issue 창 열기</span>
               <span>↗</span>
             </button>
           </div>
@@ -2067,14 +2067,22 @@
     // =========================================================================
     // 10. GITHUB ISSUE EXPORT & IMPORT (sunha12345/chess2000)
     // =========================================================================
-    function buildExportPayload(maxStates = 120) {
+    function buildExportPayload(maxStates = 450) {
       const sortedEntries = Object.entries(mctsKnowledge)
         .sort((a, b) => b[1].visits - a[1].visits)
         .slice(0, maxStates);
 
       const compactKnowledge = {};
+      let approxChars = 250;
+      const MAX_BODY_CHARS = 54000; // GitHub Issue 본문 65,536자 한도 내 안전 보관
+
       for (const [fen, val] of sortedEntries) {
+        const entryStr = JSON.stringify(val);
+        if (approxChars + fen.length + entryStr.length + 10 > MAX_BODY_CHARS) {
+          break;
+        }
         compactKnowledge[fen] = val;
+        approxChars += fen.length + entryStr.length + 10;
       }
 
       return {
@@ -2088,75 +2096,63 @@
       };
     }
 
-    function openGitHubIssueWebIntent() {
-      const payload = buildExportPayload(65);
+    function buildGitHubIssueMarkdown(maxStates = 450) {
+      const payload = buildExportPayload(maxStates);
       const posTotal = Object.keys(mctsKnowledge).length;
-      const title = `[Chess2000 학습데이터] 포지션 ${posTotal}개 / 대국 ${totalTrainedGames}판 (${new Date().toLocaleDateString('ko-KR')})`;
-      const body = [
+      const includedCount = Object.keys(payload.knowledge).length;
+      return [
         `### Chess2000 MCTS 엔진 학습 가중치 백업`,
         `- 저장소: \`${GITHUB_OWNER}/${GITHUB_REPO}\``,
         `- 누적 학습 대국 수: **${totalTrainedGames}판**`,
-        `- 전체 학습 포지션 수: **${posTotal}개** (상위 ${Object.keys(payload.knowledge).length}개 포함)`,
+        `- 전체 학습 포지션 수: **${posTotal}개** (포함된 포지션: ${includedCount}개)`,
         ``,
         '```json',
         JSON.stringify(payload),
         '```',
       ].join('\n');
-
-      const url = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
-      window.open(url, '_blank', 'noopener,noreferrer');
-      showToast('GitHub Issue 새 글 작성 페이지가 열렸습니다. Submit new issue를 눌러 저장하세요!', 'success');
     }
 
-    async function saveViaGitHubAPI() {
-      const token = document.getElementById('githubPatInput').value.trim();
-      if (!token) {
-        showToast('GitHub Personal Access Token을 입력해주세요.', 'error');
-        return;
-      }
-
-      const btn = document.getElementById('btnSaveGithubApi');
-      btn.disabled = true;
-      btn.textContent = '저장 중...';
-
+    function silentCopyText(text) {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      let ok = false;
       try {
-        const payload = buildExportPayload(250);
-        const posTotal = Object.keys(mctsKnowledge).length;
-        const title = `[Chess2000 학습데이터] 포지션 ${posTotal}개 / 대국 ${totalTrainedGames}판 (${new Date().toLocaleDateString('ko-KR')})`;
-        const body = [
-          `### Chess2000 MCTS 엔진 학습 가중치 자동 저장`,
-          `- 누적 학습 대국 수: **${totalTrainedGames}판**`,
-          `- 전체 학습 포지션 수: **${posTotal}개**`,
-          ``,
-          '```json',
-          JSON.stringify(payload),
-          '```',
+        ok = document.execCommand('copy');
+      } catch (e) {
+        ok = false;
+      }
+      document.body.removeChild(textarea);
+      return ok;
+    }
+
+    function openGitHubIssueWebIntent() {
+      const posTotal = Object.keys(mctsKnowledge).length;
+      const title = `[Chess2000 학습데이터] 포지션 ${posTotal}개 / 대국 ${totalTrainedGames}판 (${new Date().toLocaleDateString('ko-KR')})`;
+      const fullBody = buildGitHubIssueMarkdown(450);
+
+      // URL 길이 제한(HTTP 414 / "Your request URL is too long") 방지를 위해 클립보드에 전체 본문 복사
+      const copied = silentCopyText(fullBody);
+      const directUrl = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(fullBody)}`;
+
+      if (directUrl.length <= 3200) {
+        window.open(directUrl, '_blank', 'noopener,noreferrer');
+        showToast('GitHub Issue 새 글 작성 페이지가 열렸습니다. Submit new issue를 눌러 저장하세요!', 'success');
+      } else {
+        const shortGuideBody = [
+          '<!-- 전체 학습 데이터(JSON)가 클립보드에 자동 복사되었습니다! -->',
+          '<!-- 이 안내 문구를 지우고 Ctrl+V (붙여넣기) 하신 뒤 Submit new issue를 눌러주세요. -->',
         ].join('\n');
-
-        const response = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/issues`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Accept': 'application/vnd.github+json',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ title, body }),
-        });
-
-        if (!response.ok) {
-          const errData = await response.json().catch(() => ({}));
-          throw new Error(errData.message || `HTTP ${response.status}`);
+        const safeUrl = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(shortGuideBody)}`;
+        window.open(safeUrl, '_blank', 'noopener,noreferrer');
+        if (copied) {
+          showToast('전체 학습 데이터가 클립보드에 복사되었습니다! 열린 GitHub 본문 칸에서 Ctrl+A → Ctrl+V 후 등록하세요.', 'success');
+        } else {
+          showToast('GitHub 창이 열렸습니다. 아래 [학습 데이터 JSON 복사] 후 본문에 붙여넣어 등록하세요.', 'info');
         }
-
-        const created = await response.json();
-        playSound('train');
-        showToast(`GitHub Issue #${created.number}로 학습 데이터가 즉시 저장되었습니다!`, 'success');
-        fetchFromGitHubIssues();
-      } catch (err) {
-        showToast(`GitHub API 저장 실패: ${err.message}`, 'error');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'API 즉시 저장';
       }
     }
 
